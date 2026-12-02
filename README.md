@@ -34,3 +34,6 @@ npm run dist     # đóng gói .exe (cài đặt + portable) vào thư mục rel
 - Thiết bị đã ghép nối dùng khoá riêng; máy tính chỉ lưu bản băm SHA-256 của khoá.
 - Tên file nhận được được làm sạch để không ghi ra ngoài thư mục lưu.
 - Kết nối dùng HTTP trong mạng nội bộ (không mã hoá). Chỉ nên dùng trên Wi-Fi bạn tin tưởng.
+
+## Giấy phép
+Phát hành theo giấy phép [MIT](LICENSE).

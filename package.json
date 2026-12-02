@@ -3,6 +3,7 @@
   "productName": "Pisland",
   "version": "0.1.0",
   "description": "Gửi ảnh, video, file giữa máy tính và điện thoại qua Wi-Fi nội bộ, không qua máy chủ bên thứ ba.",
+  "license": "MIT",
   "main": "src/main/main.js",
   "private": true,
   "scripts": {
