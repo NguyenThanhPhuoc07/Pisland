@@ -1,0 +1,303 @@
+/* Main window: history, connection QR, devices, settings. */
+(function () {
+  const { icon, kindIcon, fmtBytes, kindOfName, esc, timeAgo, URL_RE } = window.SF;
+  const sf = window.sf;
+  const $ = (id) => document.getElementById(id);
+
+  let state = null;
+  let history = [];
+  let transfers = [];
+  let filter = 'all';
+  let tab = new URLSearchParams(location.search).get('tab') || 'history';
+
+  const NAV = {
+    history: ['history', 'Lịch sử'],
+    connect: ['qr', 'Kết nối'],
+    devices: ['phone', 'Thiết bị'],
+    settings: ['settings', 'Cài đặt'],
+  };
+
+  // ---------- static decoration ----------
+  document.querySelectorAll('.nav').forEach((b) => {
+    const [ic, label] = NAV[b.dataset.tab];
+    b.innerHTML = `${icon(ic, 18)}<span>${label}</span>`;
+  });
+  $('pickBtn').innerHTML = `${icon('plus', 16)}Gửi file`;
+  $('folderBtn').innerHTML = icon('folder', 17);
+  $('clearBtn').innerHTML = icon('trash', 17);
+  $('textBtn').innerHTML = `${icon('send', 15)}Gửi`;
+  $('rotateBtn').innerHTML = `${icon('refresh', 15)}Tạo mã mới`;
+  $('dropIcon').innerHTML = icon('up', 34);
+
+  function flash(msg) {
+    const el = document.createElement('div');
+    el.className = 'toast-msg';
+    el.textContent = msg;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 2200);
+  }
+
+  // ---------- tabs ----------
+  function showTab(name) {
+    if (!NAV[name]) name = 'history';
+    tab = name;
+    document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === `tab-${name}`));
+  }
+  document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  sf.on('panel:tab', showTab);
+  showTab(tab);
+
+  // ---------- targets ----------
+  function online() { return state ? state.devices.filter((d) => d.online) : []; }
+
+  function selectedTargets() {
+    const v = $('target').value;
+    if (!v || v === 'all') return online().map((d) => d.id);
+    return [v];
+  }
+
+  function renderTargets() {
+    const sel = $('target');
+    const prev = sel.value;
+    const on = online();
+    const opts = [];
+    if (!on.length) opts.push('<option value="all">Chưa có thiết bị</option>');
+    else {
+      if (on.length > 1) opts.push('<option value="all">Tất cả thiết bị</option>');
+      on.forEach((d) => opts.push(`<option value="${esc(d.id)}">${esc(d.name)}</option>`));
+    }
+    sel.innerHTML = opts.join('');
+    if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+    sel.disabled = !on.length;
+    $('pickBtn').disabled = !on.length;
+    $('textBtn').disabled = !on.length;
+  }
+
+  async function sendPaths(paths) {
+    if (!paths.length) return;
+    if (!online().length) { flash('Chưa có điện thoại nào kết nối — mở tab Kết nối để quét mã QR'); return; }
+    await sf.invoke('send:files', paths, selectedTargets());
+  }
+
+  $('pickBtn').addEventListener('click', async () => sendPaths(await sf.invoke('files:pick')));
+  $('folderBtn').addEventListener('click', () => sf.invoke('folder:open'));
+  $('clearBtn').addEventListener('click', () => {
+    if (history.length && window.confirm('Xoá toàn bộ lịch sử? (File trên máy vẫn được giữ nguyên)')) sf.invoke('history:clear');
+  });
+  $('composer').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = $('textInput').value;
+    if (!text.trim()) return;
+    const r = await sf.invoke('send:text', text, selectedTargets());
+    if (r && r.sent) { $('textInput').value = ''; flash('Đã gửi văn bản'); }
+  });
+  $('filter').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    filter = b.dataset.f;
+    $('filter').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    renderHistory();
+  });
+
+  // ---------- history ----------
+  function previewHtml(h) {
+    if (h.kind === 'text') return `<div class="textbody">${esc(h.text)}</div>`;
+    const kind = kindOfName(h.name);
+    if (h.fileUrl && kind === 'image') return `<img loading="lazy" src="${esc(h.fileUrl)}" alt="">`;
+    if (h.fileUrl && kind === 'video') return `<video src="${esc(h.fileUrl)}#t=0.5" muted preload="metadata"></video><div class="play">${icon('video', 18)}</div>`;
+    const ext = (h.name.split('.').pop() || '').slice(0, 6).toUpperCase();
+    return `${icon(kindIcon(kind), 38)}${ext ? `<div class="ext">${esc(ext)}</div>` : ''}`;
+  }
+
+  function cardHtml(h) {
+    const isText = h.kind === 'text';
+    const missing = !isText && !h.exists;
+    const title = isText ? (URL_RE.test(h.text.trim()) ? 'Liên kết' : 'Văn bản') : h.name;
+    const meta = [isText ? '' : fmtBytes(h.size), h.deviceName, timeAgo(h.time)].filter(Boolean).join(' · ');
+    let tag = '';
+    if (missing) tag = '<span class="tag gone">File đã bị xoá/di chuyển</span>';
+    else if (h.direction === 'out' && h.status === 'waiting') tag = '<span class="tag">Chờ điện thoại tải về</span>';
+    const acts = isText
+      ? `<button data-act="copy" title="Sao chép">${icon('copy', 15)}</button>${URL_RE.test(h.text.trim()) ? `<button data-act="url" title="Mở link">${icon('open', 15)}</button>` : ''}`
+      : (missing ? '' : `<button data-act="open" title="Mở">${icon('open', 15)}</button><button data-act="show" title="Mở thư mục">${icon('folder', 15)}</button>`);
+    return `<div class="card${missing ? ' missing' : ''}" data-id="${esc(h.id)}">
+      <div class="preview" data-act="${isText ? '' : 'open'}">${previewHtml(h)}</div>
+      <div class="dir ${h.direction}" title="${h.direction === 'in' ? 'Đã nhận' : 'Đã gửi'}">${icon(h.direction === 'in' ? 'down' : 'up', 14)}</div>
+      <div class="acts">${acts}<button data-act="remove" title="Xoá khỏi lịch sử">${icon('x', 15)}</button></div>
+      <div class="info"><div class="name" title="${esc(title)}">${esc(title)}</div><div class="sub">${esc(meta)}</div>${tag}</div>
+    </div>`;
+  }
+
+  function renderHistory() {
+    const list = history.filter((h) => {
+      if (filter === 'text') return h.kind === 'text';
+      if (filter === 'in' || filter === 'out') return h.direction === filter && h.kind === 'file';
+      return true;
+    }).slice(0, 300);
+    $('grid').innerHTML = list.map(cardHtml).join('');
+    const empty = $('empty');
+    empty.hidden = list.length > 0;
+    if (!list.length) {
+      empty.innerHTML = history.length
+        ? `<div class="big">${icon('history', 28)}</div><b>Không có mục nào</b>Thử bộ lọc khác.`
+        : `<div class="big">${icon('up', 28)}</div><b>Chưa có gì ở đây</b>Kéo file vào cửa sổ này hoặc vào “đảo” ở mép trên màn hình để gửi sang điện thoại.`;
+    }
+  }
+
+  $('grid').addEventListener('click', async (e) => {
+    const el = e.target.closest('[data-act]');
+    const card = e.target.closest('.card');
+    if (!el || !card || !el.dataset.act) return;
+    const h = history.find((x) => x.id === card.dataset.id);
+    if (!h) return;
+    const act = el.dataset.act;
+    if (act === 'open' && h.exists) sf.invoke('file:open', h.path);
+    else if (act === 'show') sf.invoke('file:show', h.path);
+    else if (act === 'copy') { await sf.invoke('clipboard:write', h.text); flash('Đã sao chép'); }
+    else if (act === 'url') sf.invoke('open:url', h.text.trim());
+    else if (act === 'remove') sf.invoke('history:remove', h.id);
+  });
+
+  // ---------- live transfers ----------
+  function renderLive() {
+    $('live').innerHTML = transfers.map((t) => {
+      const pct = t.size ? Math.min(100, (t.bytes / t.size) * 100) : 0;
+      return `<div class="live-row">${icon(t.direction === 'in' ? 'down' : 'up', 18)}
+        <div class="meta"><div class="name">${esc(t.name)}</div>
+        <div class="sub">${t.direction === 'in' ? 'Nhận từ' : 'Gửi tới'} ${esc(t.deviceName)} · ${fmtBytes(t.bytes)} / ${fmtBytes(t.size)} · ${fmtBytes(t.speed)}/s</div>
+        <div class="track"><i style="width:${pct}%"></i></div></div><div class="pct">${Math.round(pct)}%</div></div>`;
+    }).join('');
+  }
+
+  // ---------- connect / devices / settings ----------
+  function renderState() {
+    if (!state) return;
+    const on = online();
+    const pend = state.pending.length;
+    const devNav = document.querySelector('.nav[data-tab="devices"]');
+    devNav.innerHTML = `${icon('phone', 18)}<span>Thiết bị</span>${pend ? `<span class="count">${pend}</span>` : ''}`;
+    $('sideStatus').innerHTML = `<b><i class="${on.length ? 'on' : ''}"></i>${on.length ? `${on.length} thiết bị đang kết nối` : 'Chưa có thiết bị'}</b>${esc(state.pcName)} · ${esc(state.ip)}`;
+
+    $('bigQr').src = state.qr;
+    patchOtp();
+    $('urlText').textContent = state.url.replace(/\?t=.*/, '');
+    const ipField = $('ipField');
+    ipField.hidden = state.ips.length < 2;
+    const ipSel = $('ipSelect');
+    ipSel.innerHTML = state.ips.map((a) => `<option value="${esc(a.address)}">${esc(a.address)} — ${esc(a.iface)}</option>`).join('');
+    ipSel.value = state.ip;
+
+    $('pendingList').innerHTML = pend
+      ? state.pending.map((p) => `<div class="item ask"><div class="av">${icon('phone', 18)}</div>
+          <div class="meta"><b>${esc(p.name)}</b><small>Địa chỉ ${esc(p.ip)} · ${timeAgo(p.time)}</small></div>
+          <button class="btn" data-deny="${esc(p.id)}">Từ chối</button><button class="btn ok" data-allow="${esc(p.id)}">Cho phép</button></div>`).join('')
+      : '<div class="muted-note">Không có yêu cầu nào.</div>';
+
+    $('deviceList').innerHTML = state.devices.length
+      ? state.devices.slice().sort((a, b) => b.online - a.online || b.lastSeen - a.lastSeen).map((d) => `<div class="item">
+          <div class="av">${icon('phone', 18)}<i class="${d.online ? 'on' : ''}"></i></div>
+          <div class="meta"><b>${esc(d.name)}</b><small>${d.online ? 'Đang kết nối' : `Lần cuối ${timeAgo(d.lastSeen)}`}</small></div>
+          <button class="btn danger" data-remove="${esc(d.id)}">Gỡ ghép nối</button></div>`).join('')
+      : '<div class="muted-note">Chưa có thiết bị nào. Quét mã QR ở tab Kết nối để thêm.</div>';
+
+    const s = state.settings;
+    if (document.activeElement !== $('pcName')) $('pcName').value = s.pcName;
+    $('saveDir').textContent = s.saveDir;
+    $('islandToggle').checked = !state.islandHidden;
+    $('mediaToggle').checked = s.showMedia;
+    $('miniToggle').checked = state.islandMinimized;
+    $('fsToggle').checked = s.autoHideFullscreen;
+    $('loginToggle').checked = s.openAtLogin;
+    $('loginToggle').disabled = !s.packaged;
+    $('loginNote').textContent = s.packaged
+      ? 'Chạy ẩn dưới khay hệ thống khi mở máy'
+      : 'Chỉ dùng được ở bản đã đóng gói (.exe)';
+
+    renderTargets();
+  }
+
+  function patchOtp() {
+    if (!state || !state.otp) return;
+    const c = state.otp.code;
+    $('otpCode').textContent = `${c.slice(0, 3)} ${c.slice(3)}`;
+    const left = Math.max(0, (state.otp.expiresAt - Date.now()) / 1000);
+    const s = Math.round(left);
+    $('otpLeft').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    const len = 2 * Math.PI * 15.5;
+    $('otpArc').style.strokeDasharray = `${len}`;
+    $('otpArc').style.strokeDashoffset = `${len * (1 - Math.min(1, left / 120))}`;
+  }
+  setInterval(() => { if (tab === 'connect') patchOtp(); }, 1000);
+
+  $('pendingList').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.allow) sf.invoke('pair:respond', b.dataset.allow, true);
+    if (b.dataset.deny) sf.invoke('pair:respond', b.dataset.deny, false);
+  });
+  $('deviceList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-remove]');
+    if (!b) return;
+    const d = state.devices.find((x) => x.id === b.dataset.remove);
+    if (d && window.confirm(`Gỡ ghép nối "${d.name}"? Điện thoại này sẽ phải quét lại mã QR để kết nối.`)) {
+      sf.invoke('device:remove', d.id);
+    }
+  });
+  $('ipSelect').addEventListener('change', (e) => sf.invoke('settings:set', 'preferredIp', e.target.value));
+  $('rotateBtn').addEventListener('click', () => { sf.invoke('token:rotate'); flash('Đã tạo mã QR mới'); });
+  $('pcName').addEventListener('change', (e) => sf.invoke('settings:set', 'pcName', e.target.value));
+  $('openDirBtn').addEventListener('click', () => sf.invoke('folder:open'));
+  $('chooseDirBtn').addEventListener('click', () => sf.invoke('settings:chooseFolder'));
+  $('islandToggle').addEventListener('change', () => sf.invoke('island:toggle'));
+  $('miniToggle').addEventListener('change', (e) => sf.invoke('settings:set', 'islandMinimized', e.target.checked));
+  $('fsToggle').addEventListener('change', (e) => sf.invoke('settings:set', 'autoHideFullscreen', e.target.checked));
+  $('mediaToggle').addEventListener('change', (e) => sf.invoke('settings:set', 'showMedia', e.target.checked));
+  $('loginToggle').addEventListener('change', (e) => sf.invoke('settings:set', 'openAtLogin', e.target.checked));
+  $('quitBtn').addEventListener('click', () => sf.invoke('app:quit'));
+
+  // ---------- drag & drop onto the window ----------
+  let dragTimer = null;
+  document.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    const ov = $('dropOverlay');
+    if (ov.hidden) {
+      const on = online();
+      const sel = $('target');
+      $('dropTarget').textContent = on.length
+        ? `Tới: ${sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : ''}`
+        : 'Chưa có điện thoại nào kết nối';
+      ov.hidden = false;
+    }
+    clearTimeout(dragTimer);
+    dragTimer = setTimeout(() => { $('dropOverlay').hidden = true; }, 160);
+  });
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    clearTimeout(dragTimer);
+    $('dropOverlay').hidden = true;
+    const paths = [...e.dataTransfer.files].map((f) => { try { return sf.pathForFile(f); } catch { return ''; } }).filter(Boolean);
+    sendPaths(paths);
+  });
+
+  // ---------- data ----------
+  sf.on('state', (s) => { state = s; transfers = s.transfers || transfers; renderState(); renderLive(); });
+  sf.on('transfers', (list) => { transfers = list; renderLive(); });
+  sf.on('history', (list) => { history = list; renderHistory(); });
+  sf.on('notify', (n) => {
+    if (n.kind === 'error') flash(n.message);
+    if (n.kind === 'paired') flash(`${n.name} đã kết nối bằng mã 6 số`);
+  });
+
+  Promise.all([sf.invoke('state:get'), sf.invoke('history:get')]).then(([s, h]) => {
+    state = s;
+    history = h;
+    transfers = s.transfers || [];
+    renderState();
+    renderHistory();
+    renderLive();
+  });
+  setInterval(renderHistory, 60_000); // refresh "x phút trước"
+}());

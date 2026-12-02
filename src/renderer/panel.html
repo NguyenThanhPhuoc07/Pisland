@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: data:; media-src 'self' file:; style-src 'self' 'unsafe-inline'; script-src 'self' file:">
+  <title>Pisland</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header class="titlebar"><span class="brand"><i class="brand-pill"></i>Pisland</span></header>
+  <div class="layout">
+    <nav class="side">
+      <button data-tab="history" class="nav"></button>
+      <button data-tab="connect" class="nav"></button>
+      <button data-tab="devices" class="nav"></button>
+      <button data-tab="settings" class="nav"></button>
+      <div class="side-foot" id="sideStatus"></div>
+    </nav>
+    <main id="main">
+      <section id="tab-history" class="tab">
+        <div class="toolbar">
+          <div class="seg" id="filter">
+            <button data-f="all" class="on">Tất cả</button>
+            <button data-f="in">Đã nhận</button>
+            <button data-f="out">Đã gửi</button>
+            <button data-f="text">Văn bản</button>
+          </div>
+          <div class="spacer"></div>
+          <label class="target-pick">Gửi tới <select id="target"></select></label>
+          <button class="btn primary" id="pickBtn"></button>
+          <button class="btn icon" id="folderBtn" title="Mở thư mục nhận file"></button>
+          <button class="btn icon" id="clearBtn" title="Xoá lịch sử"></button>
+        </div>
+        <form class="composer" id="composer">
+          <input id="textInput" autocomplete="off" placeholder="Gõ văn bản hoặc dán link để gửi sang điện thoại…">
+          <button class="btn" type="submit" id="textBtn"></button>
+        </form>
+        <div id="live"></div>
+        <div id="grid" class="grid"></div>
+        <div id="empty" class="empty" hidden></div>
+      </section>
+
+      <section id="tab-connect" class="tab">
+        <div class="connect">
+          <div class="qr-card"><img id="bigQr" alt="Mã QR kết nối"></div>
+          <div class="connect-info">
+            <h1>Kết nối điện thoại</h1>
+            <ol class="steps">
+              <li>Điện thoại và máy tính dùng <b>cùng một mạng Wi-Fi</b>.</li>
+              <li>Quét mã QR bên cạnh bằng camera rồi bấm <b>Cho phép</b> trên máy tính, <i>hoặc</i></li>
+              <li>Mở địa chỉ bên dưới bằng trình duyệt điện thoại và nhập <b>mã 6 số</b>.</li>
+            </ol>
+            <div class="otp-card">
+              <div><span class="otp-label">Mã ghép nối</span><div class="otp-code" id="otpCode">––– –––</div></div>
+              <div class="otp-side"><div class="otp-ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5"/><circle id="otpArc" cx="18" cy="18" r="15.5"/></svg><span id="otpLeft"></span></div>
+              <small>Dùng một lần · tự đổi sau 2 phút</small></div>
+            </div>
+            <div class="field"><span>Địa chỉ</span><code id="urlText"></code></div>
+            <div class="field" id="ipField" hidden><span>Mạng</span><select id="ipSelect"></select></div>
+            <div class="row-btns"><button class="btn" id="rotateBtn"></button></div>
+            <details class="help">
+              <summary>Điện thoại không mở được trang?</summary>
+              <ul>
+                <li>Kiểm tra hai máy cùng Wi-Fi (không phải Wi-Fi khách hay 4G).</li>
+                <li>Trong Windows, đặt mạng Wi-Fi là <b>Private</b> (Cài đặt → Mạng &amp; Internet → Wi-Fi → Loại hồ sơ mạng).</li>
+                <li>Cho phép Pisland trong Tường lửa Windows khi được hỏi lần đầu.</li>
+                <li>Một số router bật “AP isolation” chặn các máy nói chuyện với nhau — hãy tắt nó.</li>
+                <li>Nếu máy có nhiều mạng (VPN, máy ảo), chọn đúng mạng ở ô “Mạng” phía trên.</li>
+              </ul>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-devices" class="tab">
+        <h2>Yêu cầu kết nối</h2>
+        <div id="pendingList" class="list"></div>
+        <h2>Thiết bị đã ghép nối</h2>
+        <div id="deviceList" class="list"></div>
+      </section>
+
+      <section id="tab-settings" class="tab">
+        <div class="settings">
+          <label class="set"><div><b>Tên máy tính</b><small>Hiện trên điện thoại khi kết nối</small></div><input id="pcName" maxlength="40"></label>
+          <div class="set"><div><b>Thư mục lưu file nhận được</b><small id="saveDir"></small></div><div class="row-btns"><button class="btn" id="openDirBtn">Mở</button><button class="btn" id="chooseDirBtn">Đổi…</button></div></div>
+          <label class="set"><div><b>Hiện đảo trên màn hình</b><small>Viên thuốc ở mép trên màn hình</small></div><input type="checkbox" id="islandToggle" class="switch"></label>
+          <label class="set"><div><b>Thu nhỏ đảo</b><small>Chỉ còn một vạch mỏng ở mép trên; rê chuột vào rồi bấm để mở lại. Chuột phải vào đảo cũng có tuỳ chọn này</small></div><input type="checkbox" id="miniToggle" class="switch"></label>
+          <label class="set"><div><b>Tự ẩn khi xem toàn màn hình</b><small>Ẩn đảo khi chơi game, xem video hay trình chiếu toàn màn hình</small></div><input type="checkbox" id="fsToggle" class="switch"></label>
+          <label class="set"><div><b>Hiện nhạc đang phát</b><small>Tên bài, ảnh bìa, phát/tạm dừng, chuyển bài, âm lượng — ưu tiên Spotify</small></div><input type="checkbox" id="mediaToggle" class="switch"></label>
+          <label class="set"><div><b>Khởi động cùng Windows</b><small id="loginNote">Chạy ẩn dưới khay hệ thống khi mở máy</small></div><input type="checkbox" id="loginToggle" class="switch"></label>
+          <div class="set"><div><b>Thoát Pisland</b><small>Tắt hẳn ứng dụng; điện thoại sẽ mất kết nối</small></div><button class="btn danger" id="quitBtn">Thoát</button></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="dropOverlay" class="drop-overlay" hidden><div><div id="dropIcon"></div><b>Thả để gửi sang điện thoại</b><span id="dropTarget"></span></div></div>
+  <script src="../shared/icons.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <title>Pisland</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="island" id="status"><span class="dot"></span><span id="statusText">Đang kết nối…</span></div>
+  </header>
+
+  <main>
+    <section id="gate" class="gate" hidden>
+      <div class="gate-icon" id="gateIcon"></div>
+      <h1 id="gateTitle"></h1>
+      <p id="gateText"></p>
+      <button class="btn" id="gateRetry" hidden>Thử lại</button>
+      <form id="otpForm" class="otp" hidden autocomplete="off">
+        <label for="otpInput">Nhập mã 6 số trên máy tính</label>
+        <input id="otpInput" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" aria-describedby="otpErr">
+        <p class="otp-err" id="otpErr" role="alert" hidden></p>
+        <button class="btn primary" type="submit" id="otpSubmit">Ghép nối</button>
+      </form>
+    </section>
+
+    <section id="app" hidden>
+      <div class="send-grid">
+        <label class="big-btn primary">
+          <input type="file" id="pickMedia" accept="image/*,video/*" multiple hidden>
+          <span class="bb-icon" data-icon="image"></span>
+          <b>Ảnh &amp; video</b><small>Gửi sang máy tính</small>
+        </label>
+        <label class="big-btn">
+          <input type="file" id="pickFile" multiple hidden>
+          <span class="bb-icon" data-icon="file"></span>
+          <b>File bất kỳ</b><small>Tài liệu, nén, APK…</small>
+        </label>
+      </div>
+
+      <form class="composer" id="composer">
+        <textarea id="textInput" rows="1" placeholder="Gửi văn bản hoặc link sang máy tính…"></textarea>
+        <button class="send" type="submit" id="textSend" aria-label="Gửi"></button>
+      </form>
+
+      <div id="uploads" class="uploads"></div>
+      <p class="hint" id="keepAwake" hidden>Giữ màn hình mở và ở lại trang này cho đến khi gửi xong.</p>
+
+      <div class="section-head">
+        <h2>Từ máy tính</h2>
+        <button class="link-btn" id="dlAll" hidden>Tải tất cả</button>
+      </div>
+      <div id="items" class="items"></div>
+      <div id="noItems" class="no-items">Kéo file vào “đảo” trên máy tính — chúng sẽ hiện ở đây.</div>
+    </section>
+  </main>
+
+  <footer class="foot" id="foot" hidden>
+    <button class="link-btn" id="renameBtn"></button>
+    <span>·</span>
+    <button class="link-btn danger" id="forgetBtn">Ngắt ghép nối</button>
+  </footer>
+
+  <div id="toast" class="toast" hidden></div>
+  <textarea id="copyArea" class="copy-area" readonly tabindex="-1" aria-hidden="true"></textarea>
+
+  <script src="/shared/icons.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
