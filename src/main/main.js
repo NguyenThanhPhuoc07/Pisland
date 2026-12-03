@@ -310,7 +310,7 @@ function registerIpc() {
     else if (key === 'preferredIp') store.setSetting('preferredIp', String(value || ''));
     else if (key === 'openAtLogin') {
       store.setSetting('openAtLogin', !!value);
-      if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!value });
+      applyLoginItem();
     } else if (key === 'autoHideFullscreen') {
       store.setSetting('autoHideFullscreen', !!value);
       applyIslandVisibility();
@@ -381,6 +381,25 @@ function migrateOldData() {
   }
 }
 
+/**
+ * The exe Windows should start at login. The portable build is a launcher that unpacks the app
+ * into a random temp folder on every run and deletes it on exit, so process.execPath points at
+ * a file that won't exist after a reboot; the launcher tells us its own path instead.
+ */
+function loginExe() {
+  return process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+}
+
+/** Makes the "start with Windows" entry match the setting (also repairs an entry left by an older build). */
+function applyLoginItem() {
+  if (!app.isPackaged || process.platform !== 'win32') return;
+  try {
+    app.setLoginItemSettings({ openAtLogin: !!store.s.openAtLogin, path: loginExe(), args: [] });
+  } catch (err) {
+    console.error('[login item]', err);
+  }
+}
+
 async function init() {
   app.setAppUserModelId('local.pisland.app');
   migrateOldData();
@@ -389,6 +408,7 @@ async function init() {
     path.join(app.getPath('downloads'), 'Pisland'),
     os.hostname(),
   );
+  applyLoginItem();
   server = new TransferServer({
     store,
     webDir: path.join(ROOT, 'web'),
