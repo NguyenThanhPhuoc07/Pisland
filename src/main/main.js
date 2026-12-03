@@ -251,12 +251,25 @@ function knownPath(p) {
   return typeof p === 'string' && store.historyList().some((h) => h.path === p);
 }
 
-function saveClipboardImage(img) {
+/** The clipboard image as PNG bytes, or null. (Electron 45's clipboard is the async W3C-style API.) */
+async function clipboardPng() {
+  try {
+    for (const item of await clipboard.read()) {
+      if (item.types.includes('image/png')) {
+        const buf = Buffer.from(await (await item.getType('image/png')).arrayBuffer());
+        if (buf.length) return buf;
+      }
+    }
+  } catch (err) { console.error('[clipboard image]', err); }
+  return null;
+}
+
+function saveClipboardImage(png) {
   const dir = path.join(app.getPath('userData'), 'clipboard');
   fs.mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const file = path.join(dir, `Clipboard ${stamp} ${randomToken(3)}.png`);
-  fs.writeFileSync(file, img.toPNG());
+  fs.writeFileSync(file, png);
   return file;
 }
 
@@ -268,11 +281,11 @@ function registerIpc() {
     Array.isArray(deviceIds) ? deviceIds : [],
   ));
   ipcMain.handle('send:text', (_e, text, deviceIds) => server.sendText(text, Array.isArray(deviceIds) ? deviceIds : []));
-  ipcMain.handle('send:clipboard', (_e, deviceIds) => {
+  ipcMain.handle('send:clipboard', async (_e, deviceIds) => {
     const ids = Array.isArray(deviceIds) ? deviceIds : [];
-    const img = clipboard.readImage();
-    if (!img.isEmpty()) return server.sendFiles([saveClipboardImage(img)], ids);
-    const text = clipboard.readText();
+    const png = await clipboardPng();
+    if (png) return server.sendFiles([saveClipboardImage(png)], ids);
+    const text = (await clipboard.readText().catch(() => '')) || '';
     if (text.trim()) return server.sendText(text, ids);
     server.emit('notify', { kind: 'error', message: 'Clipboard đang trống' });
     return { sent: 0 };
@@ -298,7 +311,7 @@ function registerIpc() {
     islandSize = { w, h };
     placeIsland();
   });
-  ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text || '')); return true; });
+  ipcMain.handle('clipboard:write', async (_e, text) => { await clipboard.writeText(String(text || '')); return true; });
   ipcMain.handle('open:url', (_e, url) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) shell.openExternal(url);
   });

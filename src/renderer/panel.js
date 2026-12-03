@@ -282,6 +282,22 @@
     sendPaths(paths);
   });
 
+  // ---------- paste (Ctrl+V / Win+V) ----------
+  // Files copied in Explorer are sent by path; an image bitmap (screenshot, "Copy image" in a browser)
+  // is read from the system clipboard in main and sent as a PNG. Plain text keeps the normal paste.
+  document.addEventListener('paste', (e) => {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const files = [...cd.files];
+    const hasImage = [...cd.items].some((it) => it.kind === 'file' && it.type.startsWith('image/'));
+    if (!files.length && !hasImage) return;
+    e.preventDefault();
+    if (!online().length) { flash('Chưa có điện thoại nào kết nối — mở tab Kết nối để quét mã QR'); return; }
+    const paths = files.map((f) => { try { return sf.pathForFile(f); } catch { return ''; } }).filter(Boolean);
+    if (paths.length) { sendPaths(paths); return; }
+    sf.invoke('send:clipboard', selectedTargets()).then((r) => { if (r && r.sent) flash('Đang gửi ảnh từ clipboard'); });
+  });
+
   // ---------- data ----------
   sf.on('state', (s) => { state = s; transfers = s.transfers || transfers; renderState(); renderLive(); });
   sf.on('transfers', (list) => { transfers = list; renderLive(); });
