@@ -66,11 +66,72 @@ function explain(message, status) {
   return 'Ollama báo lỗi, hãy thử lại';
 }
 
-class LocalAi {
+/** Asks one question at a time and passes the answer on while it is written. */
+class Asker {
+  constructor() { this.ctrl = null; } // the answer being written
+
+  /**
+   * `request(signal)` sends the question and resolves to the response; `onLine(line, out)` reads one
+   * line of it: out.add(text), out.think(), out.cut = true. onDelta({ text, thinking }) is called at
+   * most every 50 ms. Resolves to { stopped } or { cut } (the answer hit the length limit).
+   */
+  async stream(request, onLine, onDelta, lost) {
+    this.stop();
+    const ctrl = new AbortController();
+    this.ctrl = ctrl;
+    let text = '';
+    let thinking = false;
+    let timer = null;
+    const flush = () => {
+      clearTimeout(timer);
+      timer = null;
+      if ((text || thinking) && !ctrl.signal.aborted) onDelta({ text, thinking });
+      text = '';
+    };
+    const later = () => { if (!timer) timer = setTimeout(flush, 50); };
+    const out = { cut: false, add(t) { text += t; thinking = false; later(); }, think() { thinking = true; later(); } };
+    try {
+      const r = await request(ctrl.signal);
+      const decoder = new TextDecoder();
+      let rest = '';
+      for await (const chunk of r.body) {
+        const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n');
+        rest = lines.pop();
+        for (const l of lines) if (l.trim()) onLine(l, out);
+      }
+      if (rest.trim()) onLine(rest, out);
+      flush();
+      return { cut: out.cut };
+    } catch (err) {
+      if (ctrl.signal.aborted) return { stopped: true };
+      flush();
+      if (err instanceof AiError) throw err;
+      console.error('[ai]', err);
+      throw new AiError(lost);
+    } finally {
+      clearTimeout(timer);
+      if (this.ctrl === ctrl) this.ctrl = null;
+    }
+  }
+
+  stop() {
+    if (this.ctrl) this.ctrl.abort();
+    this.ctrl = null;
+  }
+}
+
+/** Throws what is wrong with the question, if anything. */
+function checkQuestion(messages) {
+  const asked = fitMessages(messages).pop();
+  if (!asked) throw new AiError('Chưa có câu hỏi');
+  if (asked.content.length > MAX_QUESTION) throw new AiError(`Câu hỏi dài quá ${MAX_QUESTION.toLocaleString('vi')} ký tự`);
+}
+
+class LocalAi extends Asker {
   constructor(host = HOST, exe = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Ollama', 'ollama.exe')) {
+    super();
     this.host = host;
     this.exe = exe;
-    this.ctrl = null; // the answer being written
   }
 
   /** { status, models }: 'ok' | 'empty' (no model yet) | 'off' (installed, not running) | 'missing' */
@@ -120,76 +181,32 @@ class LocalAi {
       .then((r) => r.arrayBuffer()).catch(() => {});
   }
 
-  /**
-   * Asks `model` (a message may carry `images`, base64 without the data: prefix) and calls onDelta({ text, thinking }) as the answer comes in, at most every 50 ms.
-   * Resolves to { stopped } or { cut } (the answer hit the length limit).
-   */
+  /** Asks `model`; a message may carry `images`, base64 without the data: prefix. See stream(). */
   async ask({ model, think, messages }, onDelta) {
-    const asked = fitMessages(messages).pop();
-    if (!asked) throw new AiError('Chưa có câu hỏi');
-    if (asked.content.length > MAX_QUESTION) throw new AiError(`Câu hỏi dài quá ${MAX_QUESTION.toLocaleString('vi')} ký tự`);
-    this.stop();
-    const ctrl = new AbortController();
-    this.ctrl = ctrl;
-    let text = '';
-    let thinking = false;
-    let timer = null;
-    const flush = () => {
-      clearTimeout(timer);
-      timer = null;
-      if ((text || thinking) && !ctrl.signal.aborted) onDelta({ text, thinking });
-      text = '';
-    };
-    let cut = false;
-    const onLine = (line) => {
-      if (!line.trim()) return;
-      const d = JSON.parse(line);
-      if (d.error) throw new AiError(explain(d.error));
-      const m = d.message || {};
-      if (m.content) { text += m.content; thinking = false; } else if (m.thinking) thinking = true;
-      if (d.done_reason === 'length') cut = true;
-      if (!timer) timer = setTimeout(flush, 50);
-    };
-    try {
+    checkQuestion(messages);
+    return this.stream(async (signal) => {
       const { num_ctx, options, system } = await this.about(model);
-      if (ctrl.signal.aborted) return { stopped: true };
+      signal.throwIfAborted();
       const room = num_ctx - Math.min(ANSWER, num_ctx / 4) - tokens(system || systemPrompt());
       const list = fitMessages(messages, Math.max(1500, room));
       // a system message from here would replace the model's own instructions
       const body = { model, stream: true, options, messages: system ? list : [{ role: 'system', content: systemPrompt() }, ...list] };
       if (think !== undefined) body.think = !!think; // models that can't think refuse the option
-      const r = await fetch(`${this.host}/api/chat`, { method: 'POST', body: JSON.stringify(body), signal: ctrl.signal });
+      const r = await fetch(`${this.host}/api/chat`, { method: 'POST', body: JSON.stringify(body), signal });
       if (!r.ok) {
         const err = await r.json().catch(() => ({}));
         console.error('[ai]', r.status, err.error);
         throw new AiError(explain(err.error, r.status));
       }
-      const decoder = new TextDecoder();
-      let rest = '';
-      for await (const chunk of r.body) {
-        const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n');
-        rest = lines.pop();
-        lines.forEach(onLine);
-      }
-      onLine(rest);
-      flush();
-      return { cut };
-    } catch (err) {
-      if (ctrl.signal.aborted) return { stopped: true };
-      flush();
-      if (err instanceof AiError) throw err;
-      console.error('[ai]', err);
-      throw new AiError('Mất kết nối với Ollama');
-    } finally {
-      clearTimeout(timer);
-      if (this.ctrl === ctrl) this.ctrl = null;
-    }
-  }
-
-  stop() {
-    if (this.ctrl) this.ctrl.abort();
-    this.ctrl = null;
+      return r;
+    }, (line, out) => {
+      const d = JSON.parse(line);
+      if (d.error) throw new AiError(explain(d.error));
+      const m = d.message || {};
+      if (m.content) out.add(m.content); else if (m.thinking) out.think();
+      if (d.done_reason === 'length') out.cut = true;
+    }, onDelta, 'Mất kết nối với Ollama');
   }
 }
 
-module.exports = { LocalAi, AiError, fitMessages, systemPrompt, MAX_QUESTION };
+module.exports = { LocalAi, Asker, AiError, fitMessages, checkQuestion, systemPrompt, MAX_QUESTION };

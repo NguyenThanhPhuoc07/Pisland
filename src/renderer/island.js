@@ -875,16 +875,25 @@
       </div></div>`;
   }
 
-  // ---------- questions to the local AI ----------
-  // Main talks to Ollama. The conversation lives here only: it is never saved, and is gone when
+  // ---------- questions to an AI ----------
+  // Main talks to Ollama on this PC, or to a service on the Internet the user has picked. The conversation lives here only: it is never saved, and is gone when
   // Pisland quits. While an answer comes in only its own element is updated (aiPatch).
-  // `log`: { role, content, pics?, error?, cut? }; `info`: what main says about Ollama and its models
+  // `log`: { role, content, pics?, error?, cut? }, or { role: 'note' } where the AI was changed to a service;
+  // `info`: what main says about Ollama, its models, and `cloud`, the services
   // `pics`: pictures pasted for the next question, { data (base64 JPEG), thumb (data URL), w, h }
-  const ai = { info: null, text: '', pics: [], note: '', log: [], busy: false, thinking: false, id: 0, menu: false, starting: false, warmed: '', at: 0, rev: 0 };
+  const ai = { info: null, text: '', pics: [], note: '', log: [], busy: false, thinking: false, id: 0, menu: false, starting: false, asked: '', warmed: '', at: 0, rev: 0 };
   const aiInput = () => document.getElementById('aiIn');
   const aiKey = () => `${ai.rev}|${ai.busy}`;
-  const aiReady = () => !!ai.info && ai.info.status === 'ok';
-  const aiModel = () => (aiReady() ? ai.info.models.find((m) => m.name === ai.info.model) || ai.info.models[0] : null);
+  // { name, label, vision, thinking, provider? }. A service is only used when it is the one picked, never
+  // because Ollama is off: the question would leave this PC.
+  const aiCloud = () => (ai.info ? ai.info.cloud.filter((c) => c.ready).map((c) => ({ provider: c.provider, company: c.company, name: c.model, label: `${c.label} · ${c.name || c.model}`, vision: c.vision, thinking: false })) : []);
+  const aiLocal = () => (ai.info && ai.info.status === 'ok' ? ai.info.models.map((m) => ({ ...m, label: m.name })) : []);
+  const aiModel = () => {
+    if (!ai.info) return null;
+    if (ai.info.provider) return aiCloud().find((c) => c.provider === ai.info.provider) || null;
+    const local = aiLocal();
+    return local.find((m) => m.name === ai.info.model) || local[0] || null;
+  };
   function aiSet(patch) {
     Object.assign(ai, patch);
     ai.rev++;
@@ -899,9 +908,11 @@
     if (info && JSON.stringify(info) !== JSON.stringify(ai.info)) aiSet({ info });
   }
 
+  sf.on('ai:changed', () => aiCheck(true));
+
   function aiWarm() {
     const m = aiModel();
-    if (!m || ai.busy || (ai.warmed === m.name && Date.now() - ai.warmAt < 240_000)) return;
+    if (!m || m.provider || ai.busy || (ai.warmed === m.name && Date.now() - ai.warmAt < 240_000)) return;
     ai.warmed = m.name;
     ai.warmAt = Date.now(); // Ollama unloads a model after 5 idle minutes
     sf.invoke('ai:warm', m.name);
@@ -954,21 +965,24 @@
     const q = ai.text.trim();
     const m = aiModel();
     if (ai.busy || !aiCanSend()) return;
-    if (ai.info.model !== m.name) { // stay with this model when another one is added to Ollama
+    if (!m.provider && ai.info.model !== m.name) { // stay with this model when another one is added to Ollama
       ai.info.model = m.name;
-      sf.invoke('ai:set', { model: m.name, think: ai.info.think });
+      sf.invoke('ai:set', { provider: '', model: m.name, think: ai.info.think });
     }
+    // what was said to one AI is not passed on to a service the user turns to later
+    if (m.provider && ai.asked !== m.provider && ai.log.length) ai.log.push({ role: 'note', content: `Từ đây ${m.company} trả lời. Phần phía trên không được gửi đi.` });
+    ai.asked = m.provider || '';
     const id = ++ai.id;
     const answer = { role: 'assistant', content: '' };
     ai.log.push({ role: 'user', content: q, pics: ai.pics }, answer);
     aiSet({ text: '', pics: [], note: '', busy: true, thinking: false, menu: false });
     aiScroll(true);
-    const messages = ai.log.filter((x) => (x.content || (x.pics && x.pics.length)) && !x.error).map(({ role, content: c, pics }) => ({
+    const messages = ai.log.slice(ai.log.findLastIndex((x) => x.role === 'note') + 1).filter((x) => (x.content || (x.pics && x.pics.length)) && !x.error).map(({ role, content: c, pics }) => ({
       role,
       content: c || 'Hãy xem ảnh và cho biết nội dung chính.',
       ...(m.vision && pics && pics.length ? { images: pics.map((p) => p.data) } : {}),
     }));
-    const r = await sf.invoke('ai:ask', id, { model: m.name, think: m.thinking ? !!ai.info.think : undefined, messages })
+    const r = await sf.invoke('ai:ask', id, { provider: m.provider || '', model: m.name, think: m.thinking ? !!ai.info.think : undefined, messages })
       .catch(() => ({ ok: false, error: 'Không hỏi được AI, hãy thử lại' }));
     if (id !== ai.id) return; // the conversation was cleared meanwhile
     ai.warmAt = Date.now();
@@ -1024,9 +1038,13 @@
       if (aiInput()) aiInput().focus({ preventScroll: true });
     } else if (act === 'ai-menu') aiSet({ menu: !ai.menu });
     else if (act === 'ai-model' || act === 'ai-think') {
-      const info = { ...ai.info, ...(act === 'ai-model' ? { model: el.dataset.arg } : { think: !ai.info.think }) };
-      sf.invoke('ai:set', { model: info.model, think: info.think });
+      const provider = el.dataset.provider || '';
+      const info = { ...ai.info, ...(act === 'ai-think' ? { think: !ai.info.think } : provider ? { provider } : { provider, model: el.dataset.arg }) };
+      sf.invoke('ai:set', { provider: info.provider, model: info.model, think: info.think });
       aiSet({ info, menu: false });
+    } else if (act === 'ai-cloud') {
+      sf.invoke('open:panel', 'settings-ai');
+      ai.menu = false;
     } else if (act === 'ai-copy') {
       const m = ai.log[Number(el.dataset.arg)];
       if (!m) return;
@@ -1059,27 +1077,29 @@
     const m = aiModel();
     const status = ai.info && ai.info.status;
     const last = ai.log.length - 1;
-    const log = ai.log.length ? `<div class="ailog${ai.menu || ai.pics.length ? ' short' : ''}" id="aiLog">${ai.log.map((x, i) => (x.role === 'user'
+    const log = ai.log.length ? `<div class="ailog${ai.menu || ai.pics.length ? ' short' : ''}" id="aiLog">${ai.log.map((x, i) => (x.role === 'note' ? `<div class="aiswitch">${esc(x.content)}</div>` : x.role === 'user'
       ? `${x.pics && x.pics.length ? `<div class="aisent">${x.pics.map((p) => `<img src="${p.thumb}" width="${Math.round(p.w / 2)}" height="${Math.round(p.h / 2)}" alt="Ảnh đã gửi" draggable="false">`).join('')}</div>` : ''}${x.content ? `<div class="aiq">${esc(x.content)}</div>` : ''}`
       : `<div class="aia"><div class="aitext"${i === last ? ' id="aiLast"' : ''}>${aiAnswer(x, ai.busy && i === last)}</div>${x.content && !(ai.busy && i === last) ? `<button class="mbtn sm" data-act="ai-copy" data-arg="${i}" title="Sao chép câu trả lời" aria-label="Sao chép câu trả lời">${icon('copy', 13)}</button>` : ''}</div>`)).join('')}</div>` : '';
-    const setup = {
+    const chip = (x) => `<button class="chip-btn${m && x.name === m.name && x.provider === m.provider ? ' on' : ''}" data-act="ai-model" data-arg="${esc(x.name)}" data-provider="${x.provider || ''}"${x.provider ? ` title="Câu hỏi được gửi tới ${esc(x.company)}"` : ' title="Chạy trên máy này"'}>${x.provider ? icon('cloud', 13) : ''}${esc(x.label)}</button>`;
+    const cloudChips = `${aiCloud().map(chip).join('')}<button class="chip-btn" data-act="ai-cloud" title="Kết nối Gemini, ChatGPT hoặc Claude trong Cài đặt">${icon('plus', 13)}AI cloud</button>`;
+    const setup = ai.info && !ai.info.provider && {
       off: ['Ollama đang tắt', 'Pisland dùng Ollama để chạy AI trên máy này.', `<button class="btn primary" data-act="ai-launch"${ai.starting ? ' disabled' : ''}>${icon('play', 13)}${ai.starting ? 'Đang bật…' : 'Bật Ollama'}</button>`],
       missing: ['Chưa có Ollama', 'Cài Ollama (miễn phí) để chạy AI ngay trên máy này.', `<button class="btn primary" data-act="ai-url" data-url="https://ollama.com/download">${icon('download', 14)}Trang tải Ollama</button>`],
       empty: ['Ollama chưa có model nào', 'Mở Terminal và chạy: ollama pull qwen3.5:9b', `<button class="btn" data-act="ai-url" data-url="https://ollama.com/library">${icon('open', 14)}Xem các model</button>`],
     }[status];
     if (setup) {
-      return `<div class="page" data-page="4">${log}<div class="row aisetup"><div class="badge blue">${icon('ai', 20)}</div><div class="grow"><div class="title">${setup[0]}</div><div class="sub">${setup[1]}</div></div>${setup[2]}</div></div>`;
+      return `<div class="page" data-page="4">${log}<div class="row aisetup"><div class="badge blue">${icon('ai', 20)}</div><div class="grow"><div class="title">${setup[0]}</div><div class="sub">${setup[1]}</div></div>${setup[2]}</div><div class="aimenu">${cloudChips}</div></div>`;
     }
-    const menu = ai.menu && aiReady() ? `<div class="aimenu">${ai.info.models.map((x) => `<button class="chip-btn${x === m ? ' on' : ''}" data-act="ai-model" data-arg="${esc(x.name)}">${esc(x.name)}</button>`).join('')}</div>` : '';
+    const menu = ai.menu && ai.info ? `<div class="aimenu">${aiLocal().map(chip).join('')}${cloudChips}</div>` : '';
     const pics = ai.pics.length ? `<div class="aipics">${ai.pics.map((p, i) => `<div><img src="${p.thumb}" alt="Ảnh sẽ gửi" draggable="false"><button data-act="ai-unpic" data-arg="${i}" title="Bỏ ảnh này" aria-label="Bỏ ảnh này">${icon('x', 11)}</button></div>`).join('')}</div>` : '';
-    const note = aiBlind() ? `${m.name} không đọc được ảnh, hãy chọn model khác` : ai.note;
-    const hint = ai.pics.length ? 'Hỏi về ảnh này…' : ai.log.length ? 'Hỏi tiếp…' : m && m.vision ? 'Hỏi AI, hoặc dán ảnh vào đây…' : 'Hỏi AI trên máy của bạn…';
+    const note = aiBlind() ? `${m.label} không đọc được ảnh, hãy chọn model khác` : ai.note;
+    const hint = ai.pics.length ? 'Hỏi về ảnh này…' : ai.log.length ? 'Hỏi tiếp…' : m && m.vision ? 'Hỏi AI, hoặc dán ảnh vào đây…' : m && m.provider ? 'Hỏi AI…' : 'Hỏi AI trên máy của bạn…';
     return `<div class="page" data-page="4">${log}
       <div class="aibox">${pics}${note ? `<div class="aiwarn">${esc(note)}</div>` : ''}<textarea id="aiIn" rows="1" spellcheck="false" placeholder="${hint}" aria-label="Câu hỏi cho AI">\n${esc(ai.text)}</textarea>
         ${ai.busy ? `<button class="mbtn sm go" data-act="ai-stop" title="Dừng" aria-label="Dừng">${icon('stop', 15)}</button>` : `<button class="mbtn sm go" id="aiSend" data-act="ai-send" title="Gửi (Enter)" aria-label="Gửi"${aiCanSend() ? '' : ' disabled'}>${icon('up', 15)}</button>`}</div>
       ${menu}
       <div class="tractions">
-        <button class="btn aimodel" data-act="ai-menu" title="Chọn model"${aiReady() ? '' : ' disabled'}><span>${m ? esc(m.name) : 'Đang tìm model…'}</span>${icon(ai.menu ? 'chevUp' : 'chevDown', 13)}</button>
+        <button class="btn aimodel" data-act="ai-menu" title="${m && m.provider ? `Câu hỏi được gửi tới ${esc(m.company)}. Bấm để đổi` : 'Chọn AI'}"${ai.info ? '' : ' disabled'}>${m && m.provider ? icon('cloud', 14) : ''}<span>${m ? esc(m.label) : 'Đang tìm model…'}</span>${icon(ai.menu ? 'chevUp' : 'chevDown', 13)}</button>
         ${m && m.thinking ? `<button class="btn${ai.info.think ? ' sel' : ''}" data-act="ai-think" aria-pressed="${!!ai.info.think}" title="AI suy nghĩ trước khi trả lời: chậm hơn, hợp với câu khó">${icon('bulb', 14)}Nghĩ kỹ</button>` : ''}
         ${ai.log.length ? `<button class="btn" data-act="ai-new" title="Xoá hội thoại này và bắt đầu lại">${icon('plus', 14)}Mới</button>` : ''}
       </div></div>`;

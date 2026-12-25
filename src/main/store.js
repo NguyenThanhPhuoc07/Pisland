@@ -51,7 +51,8 @@ class AppStore {
       islandMinimized: false,
       autoHideFullscreen: true,
       translate: { source: 'auto', target: 'vi' },
-      ai: { model: '', think: false }, // '' = the first model Ollama has
+      // provider '' = Ollama on this PC, model '' = its first one; cloud: { gemini: { model, vision }, … }
+      ai: { provider: '', model: '', think: false, cloud: {} },
     });
     this.devices = new JsonStore(path.join(dir, 'devices.json'), { list: [] });
     this.history = new JsonStore(path.join(dir, 'history.json'), { list: [] });

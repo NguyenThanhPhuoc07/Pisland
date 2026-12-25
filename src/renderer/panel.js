@@ -39,14 +39,17 @@
 
   // ---------- tabs ----------
   function showTab(name) {
+    const toAi = name === 'settings-ai'; // from the AI tab of the island
+    if (toAi) name = 'settings';
     if (!NAV[name]) name = 'history';
     tab = name;
     document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === `tab-${name}`));
+    if (name === 'settings') loadAi();
+    if (toAi) requestAnimationFrame(() => $('aiSet').scrollIntoView({ block: 'start' }));
   }
   document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
   sf.on('panel:tab', showTab);
-  showTab(tab);
 
   // ---------- targets ----------
   function online() { return state ? state.devices.filter((d) => d.online) : []; }
@@ -241,6 +244,109 @@
     renderTargets();
   }
 
+  // ---------- which AI answers ----------
+  // A key is typed here once and sent to main, which checks and keeps it; it never comes back.
+  let ai = null; // as from ai:state
+  let aiView = null; // the one looked at: '' = this PC, or a service
+  let aiNote = '';
+  let aiBusy = false;
+  const aiLists = {}; // models by service, once asked for
+
+  async function loadAi() {
+    const info = await sf.invoke('ai:state').catch(() => null);
+    if (!info) return;
+    ai = info;
+    if (aiView === null) aiView = ai.provider;
+    renderAi();
+  }
+  sf.on('ai:changed', loadAi);
+
+  const COST = {
+    gemini: 'Thường có mức dùng miễn phí; ở mức đó Google có thể dùng nội dung để cải thiện sản phẩm.',
+    openai: 'OpenAI tính tiền theo lượng dùng, tách khỏi gói ChatGPT Plus.',
+    claude: 'Anthropic tính tiền theo lượng dùng, tách khỏi gói Claude Pro hay Max.',
+  };
+
+  function aiLocalBody() {
+    const text = {
+      off: 'Ollama đang tắt. Mở tab Hỏi AI trên đảo rồi bấm Bật Ollama.',
+      missing: 'Chưa có Ollama. Cài Ollama (miễn phí) để chạy AI ngay trên máy này.',
+      empty: 'Ollama chưa có model nào. Mở Terminal và chạy: ollama pull qwen3.5:9b',
+    }[ai.status];
+    if (text) return `<small>${text}</small>${ai.status === 'missing' ? '<small><a data-url="https://ollama.com/download">Mở trang tải Ollama</a></small>' : ''}`;
+    const used = (ai.models.find((m) => m.name === ai.model) || ai.models[0]).name;
+    return `<div class="trform"><select id="aiModel" aria-label="Model trên máy này">${ai.models.map((m) => `<option${m.name === used ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
+      <small>Miễn phí, câu hỏi không rời khỏi máy này.</small>`;
+  }
+
+  function aiCloudBody(c) {
+    if (!c.ready) {
+      return `<small>1. <a data-url="${esc(c.keyUrl)}">Mở trang lấy API key của ${esc(c.company)}</a>, đăng nhập và tạo key.<br>2. Dán key vào đây.</small>
+        <form class="trform" id="aiKeyForm"><input type="password" id="aiKey" placeholder="API key của ${esc(c.label)}" aria-label="API key của ${esc(c.label)}" autocomplete="off" spellcheck="false"${aiBusy ? ' disabled' : ''}><button class="btn primary"${aiBusy ? ' disabled' : ''}>${aiBusy ? 'Đang kiểm tra…' : 'Kết nối'}</button></form>
+        <small>Key được Windows mã hoá và chỉ lưu trên máy này. ${COST[c.provider]}</small>`;
+    }
+    const list = aiLists[c.provider] || [{ id: c.model, name: c.name || c.model }];
+    return `<div class="trform"><select id="aiModel" aria-label="Model của ${esc(c.label)}">${list.map((m) => `<option value="${esc(m.id)}"${m.id === c.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select><button class="btn danger" id="aiForget">Xoá key</button></div>
+      <small>Câu hỏi, ảnh và hội thoại được gửi tới ${esc(c.company)} để trả lời. ${COST[c.provider]}</small>`;
+  }
+
+  function renderAi() {
+    const c = ai.cloud.find((x) => x.provider === aiView);
+    $('aiTabs').innerHTML = [{ provider: '', label: 'Trên máy' }, ...ai.cloud].map((x) => `<button data-ai="${x.provider}" class="${x.provider === aiView ? 'view' : ''}" title="${x.provider === ai.provider ? 'Đang dùng' : ''}">${x.provider === ai.provider ? '<i></i>' : ''}${esc(x.label)}</button>`).join('');
+    const typed = $('aiKey') ? $('aiKey').value : ''; // kept while a wrong key is corrected
+    const had = document.activeElement === $('aiKey') && !!$('aiKey');
+    $('aiBody').innerHTML = (c ? aiCloudBody(c) : aiLocalBody()) + (aiNote ? `<small class="bad">${esc(aiNote)}</small>` : '');
+    if ($('aiKey')) { $('aiKey').value = typed; if (had) $('aiKey').focus(); }
+    if (c && c.ready && !aiLists[c.provider]) {
+      aiLists[c.provider] = [{ id: c.model, name: c.name || c.model, vision: c.vision, max: c.max }];
+      sf.invoke('ai:cloud-models', c.provider).then((r) => {
+        if (r.ok) aiLists[c.provider] = r.models.some((m) => m.id === c.model) ? r.models : [...aiLists[c.provider], ...r.models];
+        if (aiView !== c.provider || !$('aiForget')) return;
+        aiNote = r.ok ? '' : r.error;
+        renderAi();
+      });
+    }
+  }
+
+  $('aiTabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ai]');
+    if (!b) return;
+    aiView = b.dataset.ai;
+    aiNote = '';
+    if ($('aiKey')) $('aiKey').value = '';
+    const c = ai.cloud.find((x) => x.provider === aiView);
+    renderAi();
+    if ((!c || c.ready) && aiView !== ai.provider) sf.invoke('ai:set', { provider: aiView, model: ai.model, think: ai.think });
+  });
+  $('aiBody').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const provider = aiView;
+    const key = $('aiKey').value;
+    if (!key.trim() || aiBusy) return;
+    aiBusy = true;
+    aiNote = '';
+    renderAi();
+    const r = await sf.invoke('ai:key', provider, key).catch(() => ({ ok: false, error: 'Không kiểm tra được key, hãy thử lại' }));
+    aiBusy = false;
+    if (r.ok) { aiLists[provider] = r.models; if ($('aiKey')) $('aiKey').value = ''; flash('Đã kết nối'); }
+    if (aiView === provider) aiNote = r.ok ? '' : r.error;
+    loadAi();
+  });
+  $('aiBody').addEventListener('change', (e) => {
+    if (e.target.id !== 'aiModel') return;
+    if (!aiView) sf.invoke('ai:set', { provider: '', model: e.target.value, think: ai.think });
+    else sf.invoke('ai:cloud-model', aiView, aiLists[aiView].find((m) => m.id === e.target.value));
+  });
+  $('aiBody').addEventListener('click', (e) => {
+    const a = e.target.closest('[data-url]');
+    if (a) sf.invoke('open:url', a.dataset.url);
+    if (e.target.id !== 'aiForget') return;
+    const c = ai.cloud.find((x) => x.provider === aiView);
+    if (!window.confirm(`Xoá API key của ${c.label} khỏi máy này? Muốn dùng lại thì phải dán key lần nữa.`)) return;
+    delete aiLists[aiView];
+    sf.invoke('ai:key-remove', aiView);
+  });
+
   // ---------- translation packs ----------
   let trNote = '';
   function renderTranslate() {
@@ -368,6 +474,7 @@
     if (n.kind === 'paired') flash(`${n.name} đã kết nối bằng mã 6 số`);
   });
 
+  showTab(tab);
   Promise.all([sf.invoke('state:get'), sf.invoke('history:get')]).then(([s, h]) => {
     state = s;
     history = h;

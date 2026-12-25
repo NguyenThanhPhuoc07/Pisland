@@ -167,6 +167,15 @@ select:focus, input:focus { border-color: var(--blue); }
 .trform select { flex: 1; min-width: 0; }
 .packs { display: flex; flex-wrap: wrap; gap: 8px; }
 .pack { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 12px; border-radius: 10px; background: var(--surface-2); font-size: 13px; font-weight: 500; }
+.aitabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.aitabs button { display: flex; align-items: center; justify-content: center; gap: 7px; height: 38px; border: 1px solid var(--line); border-radius: 10px; background: none; font-size: 13px; font-weight: 600; cursor: pointer; }
+.aitabs button:hover { background: var(--surface-2); }
+.aitabs button.view { background: var(--surface-2); border-color: var(--blue); }
+.aitabs i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+.aibody { display: flex; flex-direction: column; gap: 10px; }
+.aibody .bad { color: #fca5a5; }
+.aibody a { color: #93c5fd; cursor: pointer; text-decoration: underline; }
+.aibody input { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg, #0e0e11); outline: none; }
 .pack button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); cursor: pointer; }
 .pack button:hover { background: rgba(255,255,255,.1); color: #fff; }
 .pack button:disabled { opacity: .4; cursor: default; }

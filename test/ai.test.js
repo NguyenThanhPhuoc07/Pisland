@@ -2,7 +2,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { LocalAi, AiError, fitMessages } = require('../src/main/ai');
+const { CloudAi, Keys, PROVIDERS } = require('../src/main/ai-cloud');
 const { markdown } = require('../src/shared/markdown');
 
 /** A stand-in for Ollama: `chat(body, res)` answers questions, `show` is what it says about a model. */
@@ -75,6 +79,108 @@ test('can be stopped, and explains what went wrong', async (t) => {
   assert.equal(text, 'nửa ');
   await assert.rejects(new LocalAi('http://127.0.0.1:1').ask({ model: 'm', messages }, () => {}), /Mất kết nối/);
   await assert.rejects(ai.ask({ model: 'm', messages: [] }, () => {}), AiError);
+});
+
+/** Stand-ins for the three services: `answer` is the list of events each sends back. */
+async function fakeCloud(t, answer, lists) {
+  const seen = [];
+  const server = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    seen.push({ url: req.url, headers: req.headers, body: body && JSON.parse(body) });
+    if (req.method === 'GET') { const [code, data] = lists; res.statusCode = code; res.end(JSON.stringify(data)); return; }
+    const [code, data] = answer;
+    res.statusCode = code;
+    if (code !== 200) { res.end(JSON.stringify(data)); return; }
+    for (const d of data) res.write(`event: x\r\ndata: ${JSON.stringify(d)}\r\n\r\n`);
+    res.end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const at = `http://127.0.0.1:${server.address().port}`;
+  const crypt = { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from([...s].reverse().join('')), decryptString: (b) => [...b.toString()].reverse().join('') };
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pisland-keys-')), 'ai-keys.json');
+  t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
+  return { seen, file, keys: new Keys(file, crypt), cloud(keys) { return new CloudAi(keys, fetch, { gemini: at, openai: at, claude: at }); } };
+}
+const chat = [{ role: 'user', content: 'Con gì?', images: ['AAAA'] }, { role: 'assistant', content: 'Mèo' }, { role: 'user', content: 'Màu gì?' }];
+
+test('talks to each cloud service in its own format', async (t) => {
+  const cases = {
+    gemini: [[{ candidates: [{ content: { parts: [{ text: 'hmm', thought: true }] } }] }, { candidates: [{ content: { parts: [{ text: 'Màu ' }] } }] }, { candidates: [{ content: { parts: [{ text: 'đen' }] }, finishReason: 'MAX_TOKENS' }] }],
+      ({ url, headers, body }) => {
+        assert.equal(url, '/v1beta/models/m-1:streamGenerateContent?alt=sse');
+        assert.equal(headers['x-goog-api-key'], 'key-1');
+        assert.deepEqual(body.contents.map((c) => c.role), ['user', 'model', 'user']);
+        assert.deepEqual(body.contents[0].parts, [{ inlineData: { mimeType: 'image/jpeg', data: 'AAAA' } }, { text: 'Con gì?' }]);
+        assert.match(body.systemInstruction.parts[0].text, /Pisland/);
+      }],
+    openai: [[{ type: 'response.created' }, { type: 'response.output_text.delta', delta: 'Màu ' }, { type: 'response.output_text.delta', delta: 'đen' }, { type: 'response.incomplete', response: { incomplete_details: { reason: 'max_output_tokens' } } }],
+      ({ url, headers, body }) => {
+        assert.equal(url, '/v1/responses');
+        assert.equal(headers.authorization, 'Bearer key-1');
+        assert.equal(body.store, false);
+        assert.deepEqual(body.input[0].content, [{ type: 'input_image', image_url: 'data:image/jpeg;base64,AAAA' }, { type: 'input_text', text: 'Con gì?' }]);
+        assert.deepEqual(body.input[1], { role: 'assistant', content: 'Mèo' });
+      }],
+    claude: [[{ type: 'message_start' }, { type: 'content_block_start', content_block: { type: 'thinking' } }, { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Màu ' } }, { type: 'content_block_delta', delta: { type: 'text_delta', text: 'đen' } }, { type: 'message_delta', delta: { stop_reason: 'max_tokens' } }],
+      ({ url, headers, body }) => {
+        assert.equal(url, '/v1/messages');
+        assert.equal(headers['x-api-key'], 'key-1');
+        assert.ok(headers['anthropic-version']);
+        assert.equal(body.max_tokens, 9000);
+        assert.deepEqual(body.messages[0].content[0], { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'AAAA' } });
+      }],
+  };
+  for (const [provider, [events, check]] of Object.entries(cases)) {
+    const f = await fakeCloud(t, [200, events]);
+    f.keys.set(provider, 'key-1');
+    let text = '';
+    const r = await f.cloud(f.keys).ask({ provider, model: 'm-1', max: 9000, messages: chat }, (d) => { text += d.text; });
+    assert.deepEqual([provider, text, r], [provider, 'Màu đen', { cut: true }]);
+    check(f.seen[0]);
+  }
+});
+
+test('keeps a key only if the service accepts it, and unreadable on disk', async (t) => {
+  const good = await fakeCloud(t, null, [200, { data: [{ id: 'gpt-5', created: 1 }, { id: 'gpt-6.1-terra', created: 2 }, { id: 'gpt-7', created: 3 }, { id: 'gpt-7-2026-12-01', created: 4 }, { id: 'gpt-7-audio', created: 5 }, { id: 'whisper-1', created: 6 }] }]);
+  const r = await good.cloud(good.keys).setKey('openai', '  key-1\n');
+  assert.deepEqual(r.models.map((m) => m.id), ['gpt-7', 'gpt-6.1-terra', 'gpt-5']);
+  assert.equal(r.first.id, 'gpt-6.1-terra');
+  assert.ok(!fs.readFileSync(good.file, 'utf8').includes('key-1'));
+  const again = new Keys(good.file, good.keys.crypt);
+  assert.equal(again.get('openai'), 'key-1');
+  again.remove('openai');
+  assert.equal(new Keys(good.file, good.keys.crypt).has('openai'), false);
+
+  const bad = await fakeCloud(t, null, [400, { error: { code: 400, message: 'API key not valid.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }]);
+  await assert.rejects(bad.cloud(bad.keys).setKey('gemini', 'nope'), /API key của Gemini không đúng/);
+  assert.equal(bad.keys.has('gemini'), false);
+  await assert.rejects(bad.cloud(bad.keys).setKey('gemini', 'có dấu'), /không hợp lệ/);
+  await assert.rejects(bad.cloud(bad.keys).setKey('constructor', 'x'), AiError);
+  await assert.rejects(new CloudAi(good.keys, fetch, { claude: 'http://127.0.0.1:9' }).setKey('claude', 'x'), /kiểm tra Internet/);
+});
+
+test('picks the chat models out of the lists', () => {
+  assert.deepEqual(PROVIDERS.gemini.models({ models: [{ name: 'models/gemini-flash-latest', displayName: 'Flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-3-tts', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-embedding', supportedGenerationMethods: ['embedContent'] }, { name: 'models/gemma-4', supportedGenerationMethods: ['generateContent'] }] }), [{ id: 'gemini-flash-latest', name: 'Flash', vision: true }]);
+  assert.deepEqual(PROVIDERS.claude.models({ data: [{ id: 'a', display_name: 'A', created_at: '2026-01-01T00:00:00Z', max_tokens: 5, capabilities: { image_input: { supported: false } } }, { id: 'b', created_at: '2026-02-01T00:00:00Z' }] }), [{ id: 'b', name: 'b', vision: true, max: undefined }, { id: 'a', name: 'A', vision: false, max: 5 }]);
+});
+
+test('explains what went wrong at a cloud service', async (t) => {
+  const ask = async (provider, answer) => {
+    const f = await fakeCloud(t, answer);
+    f.keys.set(provider, 'k');
+    return f.cloud(f.keys).ask({ provider, model: 'm', messages: [{ role: 'user', content: 'x' }] }, () => {});
+  };
+  await assert.rejects(ask('openai', [429, { error: { type: 'insufficient_quota', message: 'You exceeded your current quota, please check your plan and billing details.' } }]), /hết tiền/);
+  await assert.rejects(ask('gemini', [429, { error: { status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota, please check your plan and billing details.' } }]), /hết lượt/);
+  await assert.rejects(ask('claude', [400, { error: { type: 'invalid_request_error', message: 'Your credit balance is too low' } }]), /hết tiền/);
+  await assert.rejects(ask('claude', [529, { error: { type: 'overloaded_error' } }]), /quá tải/);
+  await assert.rejects(ask('claude', [200, [{ type: 'message_delta', delta: { stop_reason: 'refusal' } }]]), /từ chối/);
+  await assert.rejects(ask('gemini', [200, [{ promptFeedback: { blockReason: 'SAFETY' } }]]), /từ chối/);
+  await assert.rejects(ask('openai', [200, [{ type: 'error', message: 'boom' }]]), AiError);
+  const f = await fakeCloud(t, [200, []]);
+  await assert.rejects(f.cloud(f.keys).ask({ provider: 'gemini', model: 'm', messages: [{ role: 'user', content: 'x' }] }, () => {}), /Chưa có API key/);
 });
 
 test('sends the newest part of a long conversation, starting with a question', () => {

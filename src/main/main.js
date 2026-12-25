@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const {
-  app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, clipboard, dialog, nativeImage,
+  app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, clipboard, dialog, nativeImage, net, safeStorage,
 } = require('electron');
 const QRCode = require('qrcode');
 const { AppStore } = require('./store');
@@ -14,6 +14,7 @@ const { makePng } = require('./icon');
 const { Translator, TranslateError, isLang } = require('./translate');
 const { Phonetics } = require('./phonetic');
 const { LocalAi, AiError } = require('./ai');
+const { CloudAi, Keys, PROVIDERS } = require('./ai-cloud');
 const { randomToken } = require('./util');
 
 const ROOT = path.join(__dirname, '..');
@@ -120,9 +121,33 @@ async function translateReply(fn) {
   }
 }
 
-// ---------- questions to a local AI ----------
+// ---------- questions to an AI ----------
 
 const ai = new LocalAi(); // Ollama on this computer
+let cloudAi; // services on the Internet, with the user's own keys; created in init
+
+const aiConf = () => ({ provider: '', model: '', think: false, ...store.s.ai, cloud: { ...(store.s.ai && store.s.ai.cloud) } });
+
+function setAi(patch) {
+  store.setSetting('ai', { ...aiConf(), ...patch });
+  broadcast('ai:changed');
+}
+
+/** What the windows may know: which services have a key, never the key. */
+function aiCloudList() {
+  const { cloud } = aiConf();
+  return Object.entries(PROVIDERS).map(([id, p]) => ({ provider: id, label: p.name, company: p.company, keyUrl: p.keyUrl, ready: cloudAi.keys.has(id) && !!cloud[id], ...cloud[id] }));
+}
+
+/** Runs `fn` and turns its result or failure into { ok, … } for a window. */
+async function aiReply(fn) {
+  try { return { ok: true, ...await fn() }; } catch (err) {
+    if (!(err instanceof AiError)) console.error('[ai]', err);
+    return { ok: false, error: err instanceof AiError ? err.message : 'Không hỏi được AI, hãy thử lại' };
+  }
+}
+
+const cloudModel = ({ id, name, vision, max }) => ({ model: id, name, vision: !!vision, ...(max ? { max } : {}) });
 
 // ---------- windows ----------
 
@@ -433,19 +458,43 @@ function registerIpc() {
   ipcMain.handle('voices:add', () => shell.openExternal('ms-settings:speech'));
   ipcMain.handle('translate:cancel', () => translator.cancel());
   ipcMain.handle('translate:remove', (_e, lang) => translateReply(() => translator.remove(String(lang))));
-  ipcMain.handle('ai:state', async () => ({ ...await ai.state(), ...store.s.ai }));
-  ipcMain.handle('ai:ask', async (e, id, opts) => {
-    try {
-      return { ok: true, ...await ai.ask({ model: String(opts.model), think: opts.think, messages: opts.messages }, (d) => { if (!e.sender.isDestroyed()) e.sender.send('ai:delta', { id, ...d }); }) };
-    } catch (err) {
-      if (!(err instanceof AiError)) console.error('[ai]', err);
-      return { ok: false, error: err instanceof AiError ? err.message : 'Không hỏi được AI, hãy thử lại' };
-    }
+  ipcMain.handle('ai:state', async () => {
+    const { provider, model, think } = aiConf();
+    return { ...await ai.state(), provider, model, think, cloud: aiCloudList() };
   });
-  ipcMain.handle('ai:stop', () => ai.stop());
+  ipcMain.handle('ai:ask', (e, id, opts) => aiReply(() => {
+    const onDelta = (d) => { if (!e.sender.isDestroyed()) e.sender.send('ai:delta', { id, ...d }); };
+    if (!opts.provider) return ai.ask({ model: String(opts.model), think: opts.think, messages: opts.messages }, onDelta);
+    const c = aiConf().cloud[opts.provider];
+    if (!c) throw new AiError('Dịch vụ AI này chưa được kết nối');
+    return cloudAi.ask({ provider: opts.provider, model: c.model, max: c.max, messages: opts.messages }, onDelta);
+  }));
+  ipcMain.handle('ai:stop', () => { ai.stop(); cloudAi.stop(); });
+  ipcMain.handle('ai:key', (_e, provider, key) => aiReply(async () => {
+    const { models, first } = await cloudAi.setKey(String(provider), key);
+    setAi({ provider, cloud: { ...aiConf().cloud, [provider]: cloudModel(first) } });
+    return { models };
+  }));
+  ipcMain.handle('ai:key-remove', (_e, provider) => aiReply(() => {
+    cloudAi.provider(provider);
+    cloudAi.keys.remove(provider);
+    const { cloud, provider: used } = aiConf();
+    delete cloud[provider];
+    setAi({ cloud, provider: used === provider ? '' : used });
+  }));
+  ipcMain.handle('ai:cloud-models', (_e, provider) => aiReply(() => cloudAi.models(String(provider))));
+  ipcMain.handle('ai:cloud-model', (_e, provider, m) => aiReply(() => {
+    cloudAi.provider(provider);
+    if (!m || typeof m.id !== 'string') throw new AiError('Không có model này');
+    setAi({ cloud: { ...aiConf().cloud, [provider]: cloudModel(m) } });
+  }));
   ipcMain.handle('ai:warm', (_e, model) => ai.warm(String(model)));
   ipcMain.handle('ai:launch', () => ai.launch());
-  ipcMain.handle('ai:set', (_e, v) => store.setSetting('ai', { model: String((v && v.model) || ''), think: !!(v && v.think) }));
+  ipcMain.handle('ai:set', (_e, v) => {
+    const provider = String((v && v.provider) || '');
+    if (provider && !aiConf().cloud[provider]) return;
+    setAi({ provider, ...(provider ? {} : { model: String((v && v.model) || '') }), think: !!(v && v.think) });
+  });
   ipcMain.handle('open:url', (_e, url) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) shell.openExternal(url);
   });
@@ -556,6 +605,7 @@ async function init() {
     os.hostname(),
   );
   if (store.s.translate.keys) store.setSetting('translate', { source: 'auto', target: 'vi' }); // from a build that used online services
+  cloudAi = new CloudAi(new Keys(path.join(app.getPath('userData'), 'ai-keys.json'), safeStorage), (url, opts) => net.fetch(url, opts)); // net: also through the proxy set in Windows
   translator = new Translator(path.join(app.getPath('userData'), 'translate'));
   translator.on('change', () => pushState());
   let lastProgress = 0;
@@ -613,5 +663,6 @@ app.on('before-quit', () => {
   if (translator) { translator.cancel(); translator.stop(); }
   phonetics.stop();
   ai.stop();
+  if (cloudAi) cloudAi.stop();
   if (store) store.flush();
 });
