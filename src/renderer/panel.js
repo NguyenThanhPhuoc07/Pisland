@@ -1,6 +1,6 @@
 /* Main window: history, connection QR, devices, settings. */
 (function () {
-  const { icon, kindIcon, fmtBytes, kindOfName, esc, timeAgo, URL_RE } = window.SF;
+  const { icon, kindIcon, fmtBytes, kindOfName, esc, timeAgo, URL_RE, LANG_NAMES } = window.SF;
   const sf = window.sf;
   const $ = (id) => document.getElementById(id);
 
@@ -121,8 +121,9 @@
     const acts = isText
       ? `<button data-act="copy" title="Sao chép">${icon('copy', 15)}</button>${URL_RE.test(h.text.trim()) ? `<button data-act="url" title="Mở link">${icon('open', 15)}</button>` : ''}`
       : (missing ? '' : `<button data-act="open" title="Mở">${icon('open', 15)}</button><button data-act="show" title="Mở thư mục">${icon('folder', 15)}</button>`);
-    return `<div class="card${missing ? ' missing' : ''}" data-id="${esc(h.id)}">
-      <div class="preview" data-act="${isText ? '' : 'open'}">${previewHtml(h)}</div>
+    const canDrag = !isText && !missing;
+    return `<div class="card${missing ? ' missing' : ''}" data-id="${esc(h.id)}"${canDrag ? ' draggable="true"' : ''}>
+      <div class="preview" data-act="${isText ? '' : 'open'}"${canDrag ? ' title="Bấm để mở · Kéo ra ngoài để lấy file"' : ''}>${previewHtml(h)}</div>
       <div class="dir ${h.direction}" title="${h.direction === 'in' ? 'Đã nhận' : 'Đã gửi'}">${icon(h.direction === 'in' ? 'down' : 'up', 14)}</div>
       <div class="acts">${acts}<button data-act="remove" title="Xoá khỏi lịch sử">${icon('x', 15)}</button></div>
       <div class="info"><div class="name" title="${esc(title)}">${esc(title)}</div><div class="sub">${esc(meta)}</div>${tag}</div>
@@ -157,6 +158,28 @@
     else if (act === 'copy') { await sf.invoke('clipboard:write', h.text); flash('Đã sao chép'); }
     else if (act === 'url') sf.invoke('open:url', h.text.trim());
     else if (act === 'remove') sf.invoke('history:remove', h.id);
+  });
+
+  // Dragging a file card out of the window drops the file itself into Explorer, a browser, a chat…
+  // Windows runs the drag from the main process; the call returns when it is over.
+  let draggingOut = false;
+  const draggedFile = (e) => {
+    const card = e.target.closest && e.target.closest('.card[draggable]');
+    return card && history.find((x) => x.id === card.dataset.id);
+  };
+  $('grid').addEventListener('mousedown', (e) => {
+    const h = e.button === 0 && draggedFile(e);
+    if (h) sf.invoke('file:drag-ready', h.path);
+  });
+  $('grid').addEventListener('dragstart', async (e) => {
+    const h = draggedFile(e);
+    if (!h) return; // selected text: the normal drag
+    e.preventDefault();
+    if (draggingOut) return;
+    draggingOut = true;
+    const ok = await sf.invoke('file:drag', h.path).catch(() => false);
+    draggingOut = false;
+    if (!ok) flash('Không tìm thấy file này nữa');
   });
 
   // ---------- live transfers ----------
@@ -214,8 +237,34 @@
       ? 'Chạy ẩn dưới khay hệ thống khi mở máy'
       : 'Chỉ dùng được ở bản đã đóng gói (.exe)';
 
+    renderTranslate();
     renderTargets();
   }
+
+  // ---------- translation packs ----------
+  let trNote = '';
+  function renderTranslate() {
+    const t = state.settings.translate;
+    const mb = (l) => `${Math.round(t.sizes[l] / 1e6)} MB`;
+    const pct = (d) => `${Math.floor((d.done / d.total) * 100)}%`;
+    $('trPacks').innerHTML = t.packs.map((l) => `<span class="pack">${esc(LANG_NAMES[l])}<small>${mb(l)}</small><button data-pack="${l}" title="Xoá gói ${esc(LANG_NAMES[l])}" aria-label="Xoá gói ${esc(LANG_NAMES[l])}" ${t.download ? 'disabled' : ''}>${icon('x', 13)}</button></span>`).join('')
+      || '<small>Chưa tải gói nào. Tiếng Anh có sẵn; hãy tải Tiếng Việt trước.</small>';
+    const left = Object.keys(LANG_NAMES).filter((l) => t.sizes[l] && !t.packs.includes(l));
+    const sel = $('trLang');
+    const keep = sel.value;
+    sel.innerHTML = left.map((l) => `<option value="${l}">${esc(LANG_NAMES[l])} (${mb(l)})</option>`).join('');
+    if (left.includes(keep)) sel.value = keep;
+    sel.disabled = !!t.download;
+    $('trAdd').hidden = !left.length && !t.download;
+    $('trGet').textContent = t.download ? `Huỷ (${pct(t.download)})` : 'Tải gói';
+    $('trNote').textContent = trNote;
+    $('trNote').hidden = !trNote;
+  }
+  sf.on('translate:progress', (d) => {
+    if (!state || !state.settings.translate.download) return;
+    Object.assign(state.settings.translate.download, d);
+    $('trGet').textContent = `Huỷ (${Math.floor((d.done / d.total) * 100)}%)`;
+  });
 
   function patchOtp() {
     if (!state || !state.otp) return;
@@ -254,12 +303,24 @@
   $('fsToggle').addEventListener('change', (e) => sf.invoke('settings:set', 'autoHideFullscreen', e.target.checked));
   $('mediaToggle').addEventListener('change', (e) => sf.invoke('settings:set', 'showMedia', e.target.checked));
   $('loginToggle').addEventListener('change', (e) => sf.invoke('settings:set', 'openAtLogin', e.target.checked));
+  $('trGet').addEventListener('click', async () => {
+    if (state.settings.translate.download) { sf.invoke('translate:cancel'); return; }
+    trNote = '';
+    const r = await sf.invoke('translate:install', [$('trLang').value]).catch(() => ({ ok: false, error: 'Không tải được gói ngôn ngữ' }));
+    trNote = r.ok ? '' : r.error;
+    renderTranslate();
+  });
+  $('trPacks').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pack]');
+    if (b && window.confirm(`Xoá gói ${LANG_NAMES[b.dataset.pack]}? Muốn dịch ngôn ngữ này lần sau thì phải tải lại.`)) sf.invoke('translate:remove', b.dataset.pack);
+  });
   $('quitBtn').addEventListener('click', () => sf.invoke('app:quit'));
 
   // ---------- drag & drop onto the window ----------
   let dragTimer = null;
   document.addEventListener('dragover', (e) => {
-    if (!e.dataTransfer.types.includes('Files')) return;
+    // a card on its way out must not bring up "drop here to send"
+    if (draggingOut || !e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     const ov = $('dropOverlay');

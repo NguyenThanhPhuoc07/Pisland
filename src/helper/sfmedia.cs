@@ -120,11 +120,37 @@ namespace SFMedia {
 
   static class Shell {
     [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
-    // 2 = busy (full-screen app), 3 = Direct3D full screen, 4 = presentation mode
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO mi);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
+
+    // Is a full-screen app (game, video, slideshow) in front? Windows' own "busy" flag
+    // (SHQueryUserNotificationState = 2) can't be trusted: live wallpapers such as Wallpaper Engine
+    // keep it set while you are just on the desktop. So only Direct3D exclusive full screen and
+    // presentation mode are taken from it; otherwise the foreground window must cover its whole
+    // monitor and not be the desktop, the taskbar or a maximized window.
     public static bool FullScreen() {
       int st;
-      if (SHQueryUserNotificationState(out st) != 0) return false;
-      return st == 2 || st == 3 || st == 4;
+      if (SHQueryUserNotificationState(out st) == 0 && (st == 3 || st == 4)) return true;
+      IntPtr h = GetForegroundWindow();
+      if (h == IntPtr.Zero || !IsWindowVisible(h) || IsIconic(h) || IsZoomed(h)) return false;
+      var cls = new StringBuilder(64);
+      GetClassName(h, cls, 64);
+      string c = cls.ToString();
+      if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd") return false;
+      RECT r;
+      if (!GetWindowRect(h, out r)) return false;
+      var mi = new MONITORINFO();
+      mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+      if (!GetMonitorInfo(MonitorFromWindow(h, 2), ref mi)) return false;
+      return r.L <= mi.rcMonitor.L && r.T <= mi.rcMonitor.T && r.R >= mi.rcMonitor.R && r.B >= mi.rcMonitor.B;
     }
   }
 
@@ -187,9 +213,10 @@ namespace SFMedia {
       }
     }
 
+    static readonly object sendLock = new object();
     static void Send(List<KeyValuePair<string, object>> obj) {
-      output.WriteLine(Json.Write(obj));
-      output.Flush();
+      string line = Json.Write(obj);
+      lock (sendLock) { output.WriteLine(line); output.Flush(); }
     }
 
     static List<KeyValuePair<string, object>> Obj(params object[] kv) {

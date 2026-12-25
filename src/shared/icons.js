@@ -9,6 +9,9 @@
     audio: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
     text: '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/>',
     phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
+    ai: '<path d="M11 4.5 12.8 9.2 17.5 11 12.8 12.8 11 17.5 9.2 12.8 4.5 11 9.2 9.2z"/><path d="M18.5 3.5v4"/><path d="M16.5 5.5h4"/><path d="M18.5 16.5v4"/><path d="M16.5 18.5h4"/>',
+    stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor"/>',
+    bulb: '<path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6.5 6.5 0 0 0-4 11.6c.7.6 1 1.1 1 1.9h6c0-.8.3-1.3 1-1.9A6.5 6.5 0 0 0 12 3z"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     copy: '<rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-8A2.5 2.5 0 0 0 3 5.5v8A2.5 2.5 0 0 0 5.5 16H8"/>',
@@ -35,11 +38,27 @@
     chevUp: '<path d="m6 15 6-6 6 6"/>',
     chevDown: '<path d="m6 9 6 6 6-6"/>',
     music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2"/><path d="M9.5 2.5h5"/><path d="m18.5 6 1.5-1.5"/>',
+    hourglass: '<path d="M6.5 3h11"/><path d="M6.5 21h11"/><path d="M7.5 3v2.5a4.5 4.5 0 0 0 2 3.7L12 11l2.5-1.8a4.5 4.5 0 0 0 2-3.7V3"/><path d="M7.5 21v-2.5a4.5 4.5 0 0 1 2-3.7L12 13l2.5 1.8a4.5 4.5 0 0 1 2 3.7V21"/>',
+    flag: '<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>',
+    reset: '<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 3.5V8H8"/>',
+    bell: '<path d="M6 8.5a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 14.5 6 8.5"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+    minus: '<path d="M5 12h14"/>',
+    download: '<path d="M12 4v11"/><path d="m7 10.5 5 5 5-5"/><path d="M5 20h14"/>',
+    swap: '<path d="M4 8.5h15"/><path d="m15.5 5 3.5 3.5-3.5 3.5"/><path d="M20 15.5H5"/><path d="M8.5 12 5 15.5 8.5 19"/>',
+    translate: '<path d="M3 5.5h11"/><path d="M8.5 3v2.5"/><path d="M12 5.5c-1 4-4 7.5-8 9.5"/><path d="M5.5 9c1.5 2.5 3.5 4.5 6 5.5"/><path d="m12 21 4.5-10L21 21"/><path d="M13.6 17.5h5.8"/>',
   };
   function icon(name, size) {
     const s = size || 18;
     return `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || P.file}</svg>`;
   }
+  // languages Pisland translates between (ids as in src/main/translate-models.json, plus English)
+  const LANG_NAMES = {
+    vi: 'Tiếng Việt', en: 'Tiếng Anh', zh: 'Trung (Giản thể)', 'zh-hant': 'Trung (Phồn thể)', ja: 'Tiếng Nhật',
+    ko: 'Tiếng Hàn', fr: 'Tiếng Pháp', de: 'Tiếng Đức', es: 'Tây Ban Nha', it: 'Tiếng Ý',
+    pt: 'Bồ Đào Nha', ru: 'Tiếng Nga', th: 'Tiếng Thái', id: 'Indonesia', ar: 'Ả Rập',
+    hi: 'Tiếng Hindi', nl: 'Tiếng Hà Lan', pl: 'Tiếng Ba Lan', tr: 'Thổ Nhĩ Kỳ', uk: 'Ukraina',
+  };
   function kindIcon(kind) { return { image: 'image', video: 'video', audio: 'audio', text: 'text' }[kind] || 'file'; }
   function fmtBytes(n) {
     if (!Number.isFinite(n) || n < 0) return '';
@@ -69,5 +88,5 @@
     return `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
   }
   const URL_RE = /^https?:\/\/\S+$/i;
-  window.SF = { icon, kindIcon, fmtBytes, kindOfName, esc, timeAgo, URL_RE };
+  window.SF = { icon, kindIcon, fmtBytes, kindOfName, esc, timeAgo, URL_RE, LANG_NAMES };
 }());

@@ -27,7 +27,8 @@
       "src/**/*",
       "build/icon.png",
       "bin/sfmedia.exe",
-      "package.json"
+      "package.json",
+      "!node_modules/@sglkc/kuromoji/{build,demo,example}/**"
     ],
     "win": {
       "target": [
@@ -42,6 +43,12 @@
     }
   },
   "dependencies": {
+    "@browsermt/bergamot-translator": "^0.4.9",
+    "@sglkc/kuromoji": "^1.1.0",
+    "cmu-pronouncing-dictionary": "^3.0.0",
+    "es-hangul": "^2.4.0",
+    "phonemize": "^2.0.1",
+    "pinyin-pro": "^3.29.5",
     "qrcode": "^1.5.4",
     "ws": "^8.23.1"
   },

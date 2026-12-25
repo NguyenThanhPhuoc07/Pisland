@@ -3,6 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const dgram = require('dgram');
 
 const MIME = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif',
@@ -64,14 +65,37 @@ function isPrivateIPv4(ip) {
   return /^10\./.test(ip) || /^192\.168\./.test(ip) || /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
 }
 
-/** LAN IPv4 addresses, best candidate first. */
-function lanAddresses() {
+// MAC prefixes of virtual adapters, which Windows often names just "Ethernet 2":
+// VirtualBox host-only, VMware, Hyper-V / WSL, Parallels, QEMU/KVM.
+const VIRTUAL_MAC = /^(0a:00:27|08:00:27|00:50:56|00:0c:29|00:05:69|00:1c:14|00:15:5d|00:1c:42|52:54:00)/i;
+
+/**
+ * The local IPv4 the OS uses for its default route, or '' if there is none.
+ * A connected UDP socket only asks the routing table; no packet is sent.
+ */
+function defaultRouteIp() {
+  return new Promise((resolve) => {
+    let sock;
+    const done = (ip) => { try { sock.close(); } catch { /* closed */ } resolve(ip); };
+    try {
+      sock = dgram.createSocket('udp4');
+      sock.on('error', () => done(''));
+      sock.connect(53, '8.8.8.8', () => {
+        try { done(sock.address().address || ''); } catch { done(''); }
+      });
+    } catch { resolve(''); }
+  });
+}
+
+/** LAN IPv4 addresses, best candidate first. `routeIp` (from defaultRouteIp) wins over every guess. */
+function lanAddresses(routeIp = '') {
   const out = [];
   for (const [name, list] of Object.entries(os.networkInterfaces())) {
     for (const a of list || []) {
       if (a.family !== 'IPv4' || a.internal || a.address.startsWith('169.254.')) continue;
       let score = 0;
-      if (VIRTUAL_IF.test(name)) score -= 10;
+      if (routeIp && a.address === routeIp) score += 20;
+      if (VIRTUAL_IF.test(name) || VIRTUAL_MAC.test(a.mac || '')) score -= 10;
       if (WIFI_IF.test(name)) score += 3;
       if (/Ethernet/i.test(name)) score += 2;
       if (isPrivateIPv4(a.address)) score += 5;
@@ -104,6 +128,6 @@ function formatBytes(n) {
 }
 
 module.exports = {
-  mimeOf, kindOf, sanitizeFileName, uniquePath, lanAddresses, randomToken,
+  mimeOf, kindOf, sanitizeFileName, uniquePath, lanAddresses, defaultRouteIp, randomToken,
   hashKey, safeEqualHex, formatBytes,
 };

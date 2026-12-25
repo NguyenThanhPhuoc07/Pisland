@@ -50,6 +50,8 @@ class AppStore {
       showMedia: true,
       islandMinimized: false,
       autoHideFullscreen: true,
+      translate: { source: 'auto', target: 'vi' },
+      ai: { model: '', think: false }, // '' = the first model Ollama has
     });
     this.devices = new JsonStore(path.join(dir, 'devices.json'), { list: [] });
     this.history = new JsonStore(path.join(dir, 'history.json'), { list: [] });

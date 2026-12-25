@@ -7,7 +7,7 @@ const { EventEmitter } = require('events');
 const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
 const {
-  mimeOf, kindOf, sanitizeFileName, uniquePath, lanAddresses, randomToken, hashKey, safeEqualHex,
+  mimeOf, kindOf, sanitizeFileName, uniquePath, lanAddresses, defaultRouteIp, randomToken, hashKey, safeEqualHex,
 } = require('./util');
 
 const MAX_PENDING = 3;
@@ -96,9 +96,10 @@ class TransferServer extends EventEmitter {
         });
       };
       tryListen();
-    }).then((port) => {
+    }).then(async (port) => {
+      await this.refreshIps(); // so the first QR already uses the network the PC is really on
       this.heartbeat = setInterval(() => this.pingAll(), 25_000);
-      this.ipWatch = setInterval(() => this.refreshIps(), 8_000);
+      this.ipWatch = setInterval(() => this.refreshIps(), 5_000);
       this.ticker = setInterval(() => this.tick(), 400);
       return port;
     });
@@ -119,12 +120,17 @@ class TransferServer extends EventEmitter {
     }
   }
 
-  refreshIps() {
-    const next = lanAddresses();
-    if (next.map((a) => a.address).join() !== this.ips.map((a) => a.address).join()) {
-      this.ips = next;
-      this.emit('change');
-    }
+  /** Re-reads the adapters; the one carrying the default route (the Wi-Fi the PC is on) goes first. */
+  async refreshIps() {
+    if (this.refreshing) return;
+    this.refreshing = true;
+    try {
+      const next = lanAddresses(await defaultRouteIp());
+      if (next.map((a) => a.address).join() !== this.ips.map((a) => a.address).join()) {
+        this.ips = next;
+        this.emit('change');
+      }
+    } finally { this.refreshing = false; }
   }
 
   get ip() {

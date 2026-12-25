@@ -11,6 +11,9 @@ const { AppStore } = require('./store');
 const { TransferServer } = require('./server');
 const { MediaBridge } = require('./media');
 const { makePng } = require('./icon');
+const { Translator, TranslateError, isLang } = require('./translate');
+const { Phonetics } = require('./phonetic');
+const { LocalAi, AiError } = require('./ai');
 const { randomToken } = require('./util');
 
 const ROOT = path.join(__dirname, '..');
@@ -71,6 +74,7 @@ function fullState() {
       showMedia: store.s.showMedia !== false,
       autoHideFullscreen: store.s.autoHideFullscreen !== false,
       packaged: app.isPackaged,
+      translate: translateState(),
     },
   };
 }
@@ -98,6 +102,28 @@ function pushState() {
   }, 30);
 }
 
+// ---------- translation ----------
+
+const phonetics = new Phonetics();
+let translator; // offline; created in init, language packs live in the data folder
+
+function translateState() {
+  const t = store.s.translate;
+  return { source: t.source, target: t.target, ...translator.state() };
+}
+
+/** Runs `fn` and turns its result or failure into { ok, … } for a window. */
+async function translateReply(fn) {
+  try { return { ok: true, ...await fn() }; } catch (err) {
+    if (!(err instanceof TranslateError)) console.error('[translate]', err);
+    return { ok: false, error: err instanceof TranslateError ? err.message : 'Không dịch được, hãy thử lại' };
+  }
+}
+
+// ---------- questions to a local AI ----------
+
+const ai = new LocalAi(); // Ollama on this computer
+
 // ---------- windows ----------
 
 const ISLAND_TOP = 0;
@@ -124,6 +150,61 @@ function placeIsland() {
   island.setShape([{ x: (ISLAND_W - islandSize.w) / 2, y: 0, width: islandSize.w, height: islandSize.h }]);
 }
 
+// While the island is a small passive pill (clock, song, timer, transfer) it must not get in the
+// way of what is under it, e.g. browser tabs: the transparent window around it lets clicks through
+// (setIgnoreMouseEvents) and the cursor is polled instead. Only while the cursor is on the pill
+// itself does the island take the mouse, so a click there opens it at once. Resting the cursor on
+// the pill for HOVER_MS opens it too, and pushing it against the top screen edge opens it in
+// EDGE_MS. The poll also tells the renderer when the cursor has left, in case Chromium missed the
+// mouseleave (a fast flick out).
+const HOVER_MS = 350;
+const EDGE_MS = 100;
+let passivePill = null; // { w, h, top } of the pill while passive, else null
+let peek = { over: false, since: 0, edgeSince: 0, fired: false };
+let pointerTimer = null;
+
+function resetPeek(over) {
+  peek = { over, since: Date.now(), edgeSince: 0, fired: false };
+  if (passivePill && island && !island.isDestroyed()) island.setIgnoreMouseEvents(!over);
+}
+
+function setPassive(p) {
+  if (!island || island.isDestroyed()) return;
+  const next = p && p.w > 0 && p.h > 0 ? { w: +p.w, h: +p.h, top: +p.top || 0 } : null;
+  const changed = !!next !== !!passivePill;
+  passivePill = next;
+  if (changed) {
+    if (!next) island.setIgnoreMouseEvents(false);
+    resetPeek(false);
+  }
+}
+
+function pollPointer() {
+  if (!island || island.isDestroyed() || !island.isVisible()) return;
+  const b = island.getBounds();
+  const pt = screen.getCursorScreenPoint();
+  // the passive pill itself (plus the sliver above it), or the whole drawn area when interactive
+  const w = passivePill ? passivePill.w : islandSize.w;
+  const h = passivePill ? passivePill.top + passivePill.h : islandSize.h;
+  const x0 = b.x + (b.width - w) / 2;
+  const over = pt.x >= x0 && pt.x < x0 + w && pt.y >= b.y && pt.y < b.y + h;
+  if (over !== peek.over) {
+    resetPeek(over);
+    island.webContents.send('island:pointer', { over, passive: !!passivePill });
+    return;
+  }
+  if (!over || !passivePill || peek.fired) return;
+  const now = Date.now();
+  const atEdge = pt.y <= b.y + 2;
+  if (atEdge && !peek.edgeSince) peek.edgeSince = now;
+  if (!atEdge) peek.edgeSince = 0;
+  const open = (atEdge && now - peek.edgeSince >= EDGE_MS) || now - peek.since >= HOVER_MS;
+  if (open) {
+    peek.fired = true;
+    island.webContents.send('island:pointer', { over: true, passive: true, expand: true });
+  }
+}
+
 function createIsland() {
   island = new BrowserWindow({
     ...islandBounds(),
@@ -148,6 +229,8 @@ function createIsland() {
   island.setVisibleOnAllWorkspaces(true);
   island.loadFile(path.join(ROOT, 'renderer', 'island.html'));
   island.once('ready-to-show', () => applyIslandVisibility());
+  clearInterval(pointerTimer);
+  pointerTimer = setInterval(pollPointer, 60);
   island.on('close', (e) => { if (!quitting) e.preventDefault(); });
   hardenWebContents(island.webContents);
 }
@@ -251,6 +334,29 @@ function knownPath(p) {
   return typeof p === 'string' && store.historyList().some((h) => h.path === p);
 }
 
+// The picture under the cursor while a history file is dragged out. It is fetched when the mouse goes
+// down, because the drag itself has to start at once: by the time a slow icon arrives the button may
+// be up again, and the file would land on whatever is under the cursor.
+let dragIcon = { path: '', image: null };
+async function prepareDragIcon(p) {
+  if (!knownPath(p) || dragIcon.path === p) return;
+  dragIcon = { path: p, image: null };
+  const image = await nativeImage.createThumbnailFromPath(p, { width: 96, height: 96 })
+    .catch(() => app.getFileIcon(p, { size: 'large' })).catch(() => null);
+  if (dragIcon.path === p && image && !image.isEmpty()) dragIcon.image = image;
+}
+
+/** Hands a history file to Windows as a normal file drag (copy). Returns when it was dropped or cancelled. */
+function dragOut(wc, p) {
+  if (!knownPath(p) || !fs.existsSync(p)) return false;
+  const icon = (dragIcon.path === p && dragIcon.image) || nativeImage.createFromBuffer(makePng(48));
+  // startDrag only returns when the drag is over. Timers still run meanwhile, but Node holds back its
+  // streams and promises until this call returns, so phones would get no answer: run them by hand.
+  const pump = setInterval(() => process._tickCallback && process._tickCallback(), 10);
+  try { wc.startDrag({ file: p, icon }); } finally { clearInterval(pump); }
+  return true;
+}
+
 /** The clipboard image as PNG bytes, or null. (Electron 45's clipboard is the async W3C-style API.) */
 async function clipboardPng() {
   try {
@@ -301,6 +407,8 @@ function registerIpc() {
     shell.showItemInFolder(p);
     return true;
   });
+  ipcMain.handle('file:drag-ready', (_e, p) => prepareDragIcon(p));
+  ipcMain.handle('file:drag', (e, p) => dragOut(e.sender, p));
   ipcMain.handle('folder:open', () => openSaveDir());
   ipcMain.handle('open:panel', (_e, tab) => openPanel(typeof tab === 'string' ? tab : undefined));
   ipcMain.handle('island:resize', (_e, size) => {
@@ -311,7 +419,33 @@ function registerIpc() {
     islandSize = { w, h };
     placeIsland();
   });
+  ipcMain.handle('island:passive', (_e, p) => setPassive(p));
   ipcMain.handle('clipboard:write', async (_e, text) => { await clipboard.writeText(String(text || '')); return true; });
+  ipcMain.handle('clipboard:read', async () => (await clipboard.readText().catch(() => '')) || '');
+  ipcMain.handle('translate:run', (_e, text, source, target) => translateReply(() => translator.translate({ text, source: String(source), target: String(target) })));
+  ipcMain.handle('translate:langs', (_e, source, target) => {
+    if (!isLang(target) || (source !== 'auto' && !isLang(source))) return;
+    store.setSetting('translate', { source, target });
+    pushState();
+  });
+  ipcMain.handle('translate:install', (_e, langs) => translateReply(async () => ({ done: await translator.install(Array.isArray(langs) ? langs : []) })));
+  ipcMain.handle('translate:phonetic', (_e, text, lang) => phonetics.get(text, lang));
+  ipcMain.handle('voices:add', () => shell.openExternal('ms-settings:speech'));
+  ipcMain.handle('translate:cancel', () => translator.cancel());
+  ipcMain.handle('translate:remove', (_e, lang) => translateReply(() => translator.remove(String(lang))));
+  ipcMain.handle('ai:state', async () => ({ ...await ai.state(), ...store.s.ai }));
+  ipcMain.handle('ai:ask', async (e, id, opts) => {
+    try {
+      return { ok: true, ...await ai.ask({ model: String(opts.model), think: opts.think, messages: opts.messages }, (d) => { if (!e.sender.isDestroyed()) e.sender.send('ai:delta', { id, ...d }); }) };
+    } catch (err) {
+      if (!(err instanceof AiError)) console.error('[ai]', err);
+      return { ok: false, error: err instanceof AiError ? err.message : 'Không hỏi được AI, hãy thử lại' };
+    }
+  });
+  ipcMain.handle('ai:stop', () => ai.stop());
+  ipcMain.handle('ai:warm', (_e, model) => ai.warm(String(model)));
+  ipcMain.handle('ai:launch', () => ai.launch());
+  ipcMain.handle('ai:set', (_e, v) => store.setSetting('ai', { model: String((v && v.model) || ''), think: !!(v && v.think) }));
   ipcMain.handle('open:url', (_e, url) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) shell.openExternal(url);
   });
@@ -421,6 +555,15 @@ async function init() {
     path.join(app.getPath('downloads'), 'Pisland'),
     os.hostname(),
   );
+  if (store.s.translate.keys) store.setSetting('translate', { source: 'auto', target: 'vi' }); // from a build that used online services
+  translator = new Translator(path.join(app.getPath('userData'), 'translate'));
+  translator.on('change', () => pushState());
+  let lastProgress = 0;
+  translator.on('progress', (p) => {
+    if (Date.now() - lastProgress < 120 && p.done < p.total) return;
+    lastProgress = Date.now();
+    broadcast('translate:progress', p);
+  });
   applyLoginItem();
   server = new TransferServer({
     store,
@@ -467,5 +610,8 @@ app.on('before-quit', () => {
   quitting = true;
   if (server) server.stop();
   if (media) media.stop();
+  if (translator) { translator.cancel(); translator.stop(); }
+  phonetics.stop();
+  ai.stop();
   if (store) store.flush();
 });

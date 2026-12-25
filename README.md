@@ -4,10 +4,30 @@ Gửi ảnh, video, file và văn bản giữa máy tính Windows và điện th
 
 ## Cách dùng
 1. Chạy Pisland trên máy tính. Một "đảo" màu đen hiện ở mép trên màn hình.
-2. Rê chuột vào đảo rồi quét mã QR bằng camera điện thoại. Trang Pisland sẽ mở trong trình duyệt của điện thoại.
+2. Bấm vào đảo (hoặc để chuột yên trên đó) rồi quét mã QR bằng camera điện thoại. Trang Pisland sẽ mở trong trình duyệt của điện thoại.
 3. Bấm **Cho phép** trên máy tính. Điện thoại được ghi nhớ, lần sau tự kết nối lại.
 4. **Gửi từ máy tính:** kéo file vào đảo (hoặc vào cửa sổ chính). Điện thoại sẽ thấy file với nút "Tải về".
 5. **Gửi từ điện thoại:** bấm "Ảnh & video" hoặc "File bất kỳ". File được lưu vào `Downloads\Pisland` (có thể đổi trong Cài đặt).
+6. **Lấy file từ Lịch sử:** kéo một file trong **Lịch sử** thả ra Desktop, Explorer, trình duyệt hay ứng dụng chat. File gốc vẫn giữ nguyên. Thả vào đảo thì file được gửi lại sang điện thoại.
+
+## Dịch văn bản
+Tab **Dịch** trên đảo dịch qua lại giữa 20 ngôn ngữ, miễn phí và chạy ngay trên máy: văn bản không được gửi đi đâu. Mỗi ngôn ngữ cần một gói (30-75 MB), chỉ tải một lần từ kho của Mozilla khi bạn bấm tải, và có thể xoá trong **Cài đặt → Dịch văn bản**. Dịch giữa hai ngôn ngữ không phải tiếng Anh (ví dụ Việt → Nhật) sẽ đi qua tiếng Anh nên kém chính xác hơn một chút. Bản dịch hiện ngay trong lúc gõ; các câu quen thuộc nằm trong `src/main/translate-phrases.js`, nghĩa của khoảng 2.000 từ đơn tiếng Anh nằm trong `src/main/translate-words.js`, có thể bổ sung tuỳ ý.
+
+- **Phiên âm:** hiện dưới văn bản ngắn (tới 60 ký tự): IPA giọng Mỹ cho tiếng Anh, pinyin cho tiếng Trung, chữ Latinh cho tiếng Nhật, Hàn, Nga, Ukraina. Với đoạn dài, bôi đen một từ để xem riêng từ đó. Từ không có trong từ điển được đoán theo quy tắc nên có thể sai.
+- **Phát âm:** nút loa đọc bằng giọng có sẵn của Windows, không cần Internet. Ngôn ngữ chưa có giọng thì thêm trong **Cài đặt Windows → Thời gian & ngôn ngữ → Giọng nói**, rồi mở lại Pisland.
+
+Phiên âm dùng [CMU Pronouncing Dictionary](https://github.com/words/cmu-pronouncing-dictionary), [phonemize](https://github.com/hans00/phonemize), [pinyin-pro](https://github.com/zh-lx/pinyin-pro), [kuromoji](https://github.com/sglkc/kuromoji.js) và [es-hangul](https://github.com/toss/es-hangul).
+
+Bộ dịch là [Bergamot](https://github.com/browsermt/bergamot-translator) và các model của [Firefox Translations](https://github.com/mozilla/translations) (giấy phép MPL-2.0).
+
+## Hỏi AI trên máy
+Tab **Hỏi AI** trên đảo trò chuyện với model chạy ngay trên máy tính qua [Ollama](https://ollama.com): câu hỏi không rời khỏi máy và hội thoại không được lưu lại. Cần cài Ollama và tải ít nhất một model, ví dụ `ollama pull qwen3.5:9b` (6,5 GB, chạy tốt với card đồ hoạ 8 GB). Pisland tự nhận các model đã có và bỏ qua các model đám mây của Ollama.
+
+- **Enter** để gửi, **Shift+Enter** để xuống dòng.
+- **Ctrl+V** để dán ảnh trong clipboard (ảnh chụp màn hình, ảnh sao chép từ trình duyệt hoặc Explorer) rồi hỏi về ảnh, tối đa 3 ảnh mỗi câu. Cần model đọc được ảnh, như `qwen3.5:9b`.
+- AI nhớ hội thoại tới khoảng 16.000 token; dài hơn thì quên dần từ câu cũ nhất. Model tự tạo có `SYSTEM` hoặc `num_ctx` riêng trong Modelfile thì Pisland giữ nguyên thiết lập đó.
+- **Nghĩ kỹ** cho AI suy nghĩ trước khi trả lời: chậm hơn, hợp với câu khó. Nút này chỉ hiện với model hỗ trợ.
+- Câu đầu tiên chậm hơn vài giây vì phải nạp model vào bộ nhớ. Model nhỏ có thể trả lời sai, nên kiểm tra lại những điều quan trọng.
 
 ## Phát triển
 ```powershell
@@ -25,13 +45,16 @@ npm run dist     # đóng gói .exe (cài đặt + portable) vào thư mục rel
 ## Cấu trúc
 - `src/main/server.js`: máy chủ HTTP + WebSocket (ghép nối, nhận/gửi file dạng luồng, hỗ trợ Range để xem video).
 - `src/main/main.js`: Electron gồm đảo, cửa sổ chính, khay hệ thống và IPC.
+- `src/main/translate*.js`: dịch offline (gói ngôn ngữ, nhận diện ngôn ngữ, bộ dịch chạy trong luồng riêng).
+- `src/main/ai.js`: hỏi đáp với AI trên máy qua Ollama.
 - `src/renderer/`: giao diện đảo (`island.*`) và cửa sổ chính (`panel.*`).
 - `src/web/`: trang web cho điện thoại.
-- `src/shared/icons.js`: icon và hàm tiện ích dùng chung.
+- `src/shared/icons.js`: icon và hàm tiện ích dùng chung. `src/shared/markdown.js`: hiển thị câu trả lời của AI.
 
 ## Bảo mật
 - Mã QR chứa một mã ngẫu nhiên chỉ dùng được một lần. Mỗi thiết bị mới phải được bấm cho phép trên máy tính.
 - Thiết bị đã ghép nối dùng khoá riêng; máy tính chỉ lưu bản băm SHA-256 của khoá.
+- Gói ngôn ngữ tải về được kiểm tra mã MD5 ghi sẵn trong app trước khi dùng.
 - Tên file nhận được được làm sạch để không ghi ra ngoài thư mục lưu.
 - Kết nối dùng HTTP trong mạng nội bộ (không mã hoá). Chỉ nên dùng trên Wi-Fi bạn tin tưởng.
 
