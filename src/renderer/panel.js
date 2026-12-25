@@ -250,6 +250,7 @@
   let aiView = null; // the one looked at: '' = this PC, or a service
   let aiNote = '';
   let aiBusy = false;
+  let aiWelcome = false; // shown once, after the first sign-in with ChatGPT
   const aiLists = {}; // models by service, once asked for
 
   async function loadAi() {
@@ -263,7 +264,7 @@
 
   const COST = {
     gemini: 'Thường có mức dùng miễn phí; ở mức đó Google có thể dùng nội dung để cải thiện sản phẩm.',
-    openai: 'OpenAI tính tiền theo lượng dùng, tách khỏi gói ChatGPT Plus.',
+    openai: 'OpenAI tính tiền theo lượng dùng, tách khỏi gói ChatGPT. Nếu có gói ChatGPT, hãy dùng mục ChatGPT.',
     claude: 'Anthropic tính tiền theo lượng dùng, tách khỏi gói Claude Pro hay Max.',
   };
 
@@ -279,7 +280,22 @@
       <small>Miễn phí, câu hỏi không rời khỏi máy này.</small>`;
   }
 
+  const USAGE = 'https://chatgpt.com/settings/usage';
+  function aiLoginBody(c) {
+    if (aiBusy) return '<small>Đang chờ bạn đăng nhập trong trình duyệt…</small><div class="row-btns"><button class="btn" id="aiLoginStop">Huỷ</button></div>';
+    if (!c.ready) {
+      return `<small>Dùng gói ChatGPT của bạn (Go, Plus hoặc Pro) ngay trên đảo, không cần API key và không phải mua thêm credit.</small>
+        <div class="row-btns"><button class="btn white" id="aiLogin">Tiếp tục với ChatGPT</button>${c.account ? '<button class="btn" id="aiLoginOther">Dùng tài khoản khác</button>' : ''}</div>
+        <small>${c.account ? `Lần trước: ${esc(c.account)}. ` : ''}Bạn đăng nhập trên trang của OpenAI, Pisland không thấy mật khẩu. Phiên đăng nhập được Windows mã hoá và chỉ lưu trên máy này.</small>`;
+    }
+    const list = aiLists.chatgpt || [{ id: c.model, name: c.name || c.model }];
+    return `${aiWelcome ? `<div class="aiwelcome"><b>Bạn đang dùng gói ChatGPT của mình</b><small>Câu hỏi trong tab Hỏi AI được tính vào hạn mức gói của bạn. Bạn quản lý hạn mức cho Pisland trong cài đặt ChatGPT.</small><button class="btn" id="aiWelcomeOk">Đã hiểu</button></div>` : ''}
+      <div class="trform"><select id="aiModel" aria-label="Model của ChatGPT">${list.map((m) => `<option value="${esc(m.id)}"${m.id === c.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select><button class="btn danger" id="aiLogout">Đăng xuất</button></div>
+      <small>Đang dùng gói ChatGPT${c.account ? ` của ${esc(c.account)}` : ''}. <a data-url="${USAGE}">Quản lý hạn mức</a><br>Câu hỏi, ảnh và hội thoại được gửi tới OpenAI để trả lời.</small>`;
+  }
+
   function aiCloudBody(c) {
+    if (c.login) return aiLoginBody(c);
     if (!c.ready) {
       return `<small>1. <a data-url="${esc(c.keyUrl)}">Mở trang lấy API key của ${esc(c.company)}</a>, đăng nhập và tạo key.<br>2. Dán key vào đây.</small>
         <form class="trform" id="aiKeyForm"><input type="password" id="aiKey" placeholder="API key của ${esc(c.label)}" aria-label="API key của ${esc(c.label)}" autocomplete="off" spellcheck="false"${aiBusy ? ' disabled' : ''}><button class="btn primary"${aiBusy ? ' disabled' : ''}>${aiBusy ? 'Đang kiểm tra…' : 'Kết nối'}</button></form>
@@ -301,7 +317,7 @@
       aiLists[c.provider] = [{ id: c.model, name: c.name || c.model, vision: c.vision, max: c.max }];
       sf.invoke('ai:cloud-models', c.provider).then((r) => {
         if (r.ok) aiLists[c.provider] = r.models.some((m) => m.id === c.model) ? r.models : [...aiLists[c.provider], ...r.models];
-        if (aiView !== c.provider || !$('aiForget')) return;
+        if (aiView !== c.provider || !($('aiForget') || $('aiLogout'))) return;
         aiNote = r.ok ? '' : r.error;
         renderAi();
       });
@@ -318,6 +334,16 @@
     renderAi();
     if ((!c || c.ready) && aiView !== ai.provider) sf.invoke('ai:set', { provider: aiView, model: ai.model, think: ai.think });
   });
+  async function aiSignIn(other) {
+    aiBusy = true;
+    aiNote = '';
+    renderAi();
+    const r = await sf.invoke('ai:login', other).catch(() => ({ ok: false, error: 'Không đăng nhập được, hãy thử lại' }));
+    aiBusy = false;
+    if (r.ok) { aiLists.chatgpt = r.models; aiWelcome = r.isNew; aiView = 'chatgpt'; }
+    if (aiView === 'chatgpt') aiNote = r.ok ? '' : r.error;
+    loadAi();
+  }
   $('aiBody').addEventListener('submit', async (e) => {
     e.preventDefault();
     const provider = aiView;
@@ -340,6 +366,17 @@
   $('aiBody').addEventListener('click', (e) => {
     const a = e.target.closest('[data-url]');
     if (a) sf.invoke('open:url', a.dataset.url);
+    if (e.target.id === 'aiLogin' || e.target.id === 'aiLoginOther') { aiSignIn(e.target.id === 'aiLoginOther'); return; }
+    if (e.target.id === 'aiLoginStop') { sf.invoke('ai:login-cancel'); return; }
+    if (e.target.id === 'aiWelcomeOk') { aiWelcome = false; renderAi(); return; }
+    if (e.target.id === 'aiLogout') {
+      delete aiLists.chatgpt;
+      aiWelcome = false;
+      sf.invoke('ai:logout').then((r) => {
+        if (r.ok && !r.told) { aiNote = 'Đã đăng xuất trên máy này nhưng chưa báo được cho OpenAI. Bạn có thể ngắt Pisland trong cài đặt ChatGPT.'; loadAi(); }
+      });
+      return;
+    }
     if (e.target.id !== 'aiForget') return;
     const c = ai.cloud.find((x) => x.provider === aiView);
     if (!window.confirm(`Xoá API key của ${c.label} khỏi máy này? Muốn dùng lại thì phải dán key lần nữa.`)) return;

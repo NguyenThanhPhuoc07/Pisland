@@ -1081,14 +1081,16 @@
       ? `${x.pics && x.pics.length ? `<div class="aisent">${x.pics.map((p) => `<img src="${p.thumb}" width="${Math.round(p.w / 2)}" height="${Math.round(p.h / 2)}" alt="Ảnh đã gửi" draggable="false">`).join('')}</div>` : ''}${x.content ? `<div class="aiq">${esc(x.content)}</div>` : ''}`
       : `<div class="aia"><div class="aitext"${i === last ? ' id="aiLast"' : ''}>${aiAnswer(x, ai.busy && i === last)}</div>${x.content && !(ai.busy && i === last) ? `<button class="mbtn sm" data-act="ai-copy" data-arg="${i}" title="Sao chép câu trả lời" aria-label="Sao chép câu trả lời">${icon('copy', 13)}</button>` : ''}</div>`)).join('')}</div>` : '';
     const chip = (x) => `<button class="chip-btn${m && x.name === m.name && x.provider === m.provider ? ' on' : ''}" data-act="ai-model" data-arg="${esc(x.name)}" data-provider="${x.provider || ''}"${x.provider ? ` title="Câu hỏi được gửi tới ${esc(x.company)}"` : ' title="Chạy trên máy này"'}>${x.provider ? icon('cloud', 13) : ''}${esc(x.label)}</button>`;
-    const cloudChips = `${aiCloud().map(chip).join('')}<button class="chip-btn" data-act="ai-cloud" title="Kết nối Gemini, ChatGPT hoặc Claude trong Cài đặt">${icon('plus', 13)}AI cloud</button>`;
-    const setup = ai.info && !ai.info.provider && {
+    const cloudChips = `${aiCloud().map(chip).join('')}<button class="chip-btn" data-act="ai-cloud" title="Kết nối ChatGPT, Gemini hoặc Claude trong Cài đặt">${icon('plus', 13)}AI cloud</button>`;
+    // the service picked has lost its key or its session: say so, never answer with another AI instead
+    const gone = ai.info && ai.info.provider && !m && ai.info.cloud.find((c) => c.provider === ai.info.provider);
+    const setup = gone ? [`${gone.label} chưa kết nối`, gone.login ? 'Hãy đăng nhập lại, hoặc chọn AI khác bên dưới.' : 'Hãy thêm lại API key, hoặc chọn AI khác bên dưới.', `<button class="btn primary" data-act="ai-cloud">${gone.login ? 'Đăng nhập' : 'Mở Cài đặt'}</button>`] : ai.info && !ai.info.provider && {
       off: ['Ollama đang tắt', 'Pisland dùng Ollama để chạy AI trên máy này.', `<button class="btn primary" data-act="ai-launch"${ai.starting ? ' disabled' : ''}>${icon('play', 13)}${ai.starting ? 'Đang bật…' : 'Bật Ollama'}</button>`],
       missing: ['Chưa có Ollama', 'Cài Ollama (miễn phí) để chạy AI ngay trên máy này.', `<button class="btn primary" data-act="ai-url" data-url="https://ollama.com/download">${icon('download', 14)}Trang tải Ollama</button>`],
       empty: ['Ollama chưa có model nào', 'Mở Terminal và chạy: ollama pull qwen3.5:9b', `<button class="btn" data-act="ai-url" data-url="https://ollama.com/library">${icon('open', 14)}Xem các model</button>`],
     }[status];
     if (setup) {
-      return `<div class="page" data-page="4">${log}<div class="row aisetup"><div class="badge blue">${icon('ai', 20)}</div><div class="grow"><div class="title">${setup[0]}</div><div class="sub">${setup[1]}</div></div>${setup[2]}</div><div class="aimenu">${cloudChips}</div></div>`;
+      return `<div class="page" data-page="4">${log}<div class="row aisetup"><div class="badge blue">${icon('ai', 20)}</div><div class="grow"><div class="title">${setup[0]}</div><div class="sub">${setup[1]}</div></div>${setup[2]}</div><div class="aimenu">${aiLocal().map(chip).join('')}${cloudChips}</div></div>`;
     }
     const menu = ai.menu && ai.info ? `<div class="aimenu">${aiLocal().map(chip).join('')}${cloudChips}</div>` : '';
     const pics = ai.pics.length ? `<div class="aipics">${ai.pics.map((p, i) => `<div><img src="${p.thumb}" alt="Ảnh sẽ gửi" draggable="false"><button data-act="ai-unpic" data-arg="${i}" title="Bỏ ảnh này" aria-label="Bỏ ảnh này">${icon('x', 11)}</button></div>`).join('')}</div>` : '';
@@ -1101,6 +1103,7 @@
       <div class="tractions">
         <button class="btn aimodel" data-act="ai-menu" title="${m && m.provider ? `Câu hỏi được gửi tới ${esc(m.company)}. Bấm để đổi` : 'Chọn AI'}"${ai.info ? '' : ' disabled'}>${m && m.provider ? icon('cloud', 14) : ''}<span>${m ? esc(m.label) : 'Đang tìm model…'}</span>${icon(ai.menu ? 'chevUp' : 'chevDown', 13)}</button>
         ${m && m.thinking ? `<button class="btn${ai.info.think ? ' sel' : ''}" data-act="ai-think" aria-pressed="${!!ai.info.think}" title="AI suy nghĩ trước khi trả lời: chậm hơn, hợp với câu khó">${icon('bulb', 14)}Nghĩ kỹ</button>` : ''}
+        ${m && m.provider === 'chatgpt' ? `<button class="btn" data-act="ai-url" data-url="https://chatgpt.com/settings/usage" title="Đang dùng gói ChatGPT của bạn. Bấm để xem và quản lý hạn mức">${icon('open', 14)}Hạn mức</button>` : ''}
         ${ai.log.length ? `<button class="btn" data-act="ai-new" title="Xoá hội thoại này và bắt đầu lại">${icon('plus', 14)}Mới</button>` : ''}
       </div></div>`;
   }

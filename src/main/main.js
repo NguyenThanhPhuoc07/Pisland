@@ -15,6 +15,7 @@ const { Translator, TranslateError, isLang } = require('./translate');
 const { Phonetics } = require('./phonetic');
 const { LocalAi, AiError } = require('./ai');
 const { CloudAi, Keys, PROVIDERS } = require('./ai-cloud');
+const { ChatGptLogin } = require('./chatgpt-login');
 const { randomToken } = require('./util');
 
 const ROOT = path.join(__dirname, '..');
@@ -136,7 +137,7 @@ function setAi(patch) {
 /** What the windows may know: which services have a key, never the key. */
 function aiCloudList() {
   const { cloud } = aiConf();
-  return Object.entries(PROVIDERS).map(([id, p]) => ({ provider: id, label: p.name, company: p.company, keyUrl: p.keyUrl, ready: cloudAi.keys.has(id) && !!cloud[id], ...cloud[id] }));
+  return Object.entries(PROVIDERS).map(([id, p]) => ({ provider: id, label: p.name, company: p.company, keyUrl: p.keyUrl, ready: cloudAi.ready(id) && !!cloud[id], ...(p.login ? { login: true, account: cloudAi.login.email } : {}), ...cloud[id] }));
 }
 
 /** Runs `fn` and turns its result or failure into { ok, … } for a window. */
@@ -475,12 +476,37 @@ function registerIpc() {
     setAi({ provider, cloud: { ...aiConf().cloud, [provider]: cloudModel(first) } });
     return { models };
   }));
-  ipcMain.handle('ai:key-remove', (_e, provider) => aiReply(() => {
-    cloudAi.provider(provider);
-    cloudAi.keys.remove(provider);
+  // the island and the panel stop offering a service
+  const dropService = (provider) => {
     const { cloud, provider: used } = aiConf();
     delete cloud[provider];
     setAi({ cloud, provider: used === provider ? '' : used });
+  };
+  ipcMain.handle('ai:key-remove', (_e, provider) => aiReply(() => {
+    if (cloudAi.provider(provider).login) return {};
+    cloudAi.keys.remove(provider);
+    dropService(provider);
+    return {};
+  }));
+  ipcMain.handle('ai:login', (_e, other) => aiReply(async () => {
+    const { email, first: isNew } = await cloudAi.login.signIn({ other: !!other });
+    try {
+      const { models, first } = await cloudAi.models('chatgpt');
+      setAi({ provider: 'chatgpt', cloud: { ...aiConf().cloud, chatgpt: cloudModel(first) } });
+      openPanel('settings-ai'); // the browser is in front now
+      return { models, email, isNew };
+    } catch (err) {
+      await cloudAi.login.signOut(); // signed in, but this account can't be used here
+      throw err;
+    }
+  }));
+  ipcMain.handle('ai:login-cancel', () => cloudAi.login.cancel());
+  ipcMain.handle('ai:logout', () => aiReply(async () => {
+    dropService('chatgpt');
+    cloudAi.stop();
+    const { told } = await cloudAi.login.signOut();
+    broadcast('ai:changed');
+    return { told };
   }));
   ipcMain.handle('ai:cloud-models', (_e, provider) => aiReply(() => cloudAi.models(String(provider))));
   ipcMain.handle('ai:cloud-model', (_e, provider, m) => aiReply(() => {
@@ -605,7 +631,9 @@ async function init() {
     os.hostname(),
   );
   if (store.s.translate.keys) store.setSetting('translate', { source: 'auto', target: 'vi' }); // from a build that used online services
-  cloudAi = new CloudAi(new Keys(path.join(app.getPath('userData'), 'ai-keys.json'), safeStorage), (url, opts) => net.fetch(url, opts)); // net: also through the proxy set in Windows
+  const keys = new Keys(path.join(app.getPath('userData'), 'ai-keys.json'), safeStorage);
+  const fetcher = (url, opts) => net.fetch(url, opts); // also through the proxy set in Windows
+  cloudAi = new CloudAi(keys, fetcher, {}, new ChatGptLogin({ keys, fetcher, open: (url) => shell.openExternal(url) }));
   translator = new Translator(path.join(app.getPath('userData'), 'translate'));
   translator.on('change', () => pushState());
   let lastProgress = 0;
@@ -663,6 +691,6 @@ app.on('before-quit', () => {
   if (translator) { translator.cancel(); translator.stop(); }
   phonetics.stop();
   ai.stop();
-  if (cloudAi) cloudAi.stop();
+  if (cloudAi) { cloudAi.stop(); cloudAi.login.cancel(); }
   if (store) store.flush();
 });

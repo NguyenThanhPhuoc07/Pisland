@@ -167,7 +167,10 @@ select:focus, input:focus { border-color: var(--blue); }
 .trform select { flex: 1; min-width: 0; }
 .packs { display: flex; flex-wrap: wrap; gap: 8px; }
 .pack { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 12px; border-radius: 10px; background: var(--surface-2); font-size: 13px; font-weight: 500; }
-.aitabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.btn.white { background: #fff; border-color: #fff; color: #000; }
+.btn.white:hover { background: #e4e4e7; }
+.aiwelcome { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 14px; border-radius: 12px; background: var(--surface-2); }
+.aitabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
 .aitabs button { display: flex; align-items: center; justify-content: center; gap: 7px; height: 38px; border: 1px solid var(--line); border-radius: 10px; background: none; font-size: 13px; font-weight: 600; cursor: pointer; }
 .aitabs button:hover { background: var(--surface-2); }
 .aitabs button.view { background: var(--surface-2); border-color: var(--blue); }

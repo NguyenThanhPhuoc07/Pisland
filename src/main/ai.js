@@ -73,9 +73,10 @@ class Asker {
   /**
    * `request(signal)` sends the question and resolves to the response; `onLine(line, out)` reads one
    * line of it: out.add(text), out.think(), out.cut = true. onDelta({ text, thinking }) is called at
-   * most every 50 ms. Resolves to { stopped } or { cut } (the answer hit the length limit).
+   * most every 50 ms. `ends`: a complete answer sets out.done, without it the connection broke.
+   * Resolves to { stopped } or { cut } (the answer hit the length limit).
    */
-  async stream(request, onLine, onDelta, lost) {
+  async stream(request, onLine, onDelta, lost, ends = false) {
     this.stop();
     const ctrl = new AbortController();
     this.ctrl = ctrl;
@@ -89,7 +90,7 @@ class Asker {
       text = '';
     };
     const later = () => { if (!timer) timer = setTimeout(flush, 50); };
-    const out = { cut: false, add(t) { text += t; thinking = false; later(); }, think() { thinking = true; later(); } };
+    const out = { cut: false, done: false, add(t) { text += t; thinking = false; later(); }, think() { thinking = true; later(); } };
     try {
       const r = await request(ctrl.signal);
       const decoder = new TextDecoder();
@@ -100,6 +101,7 @@ class Asker {
         for (const l of lines) if (l.trim()) onLine(l, out);
       }
       if (rest.trim()) onLine(rest, out);
+      if (ends && !out.done) throw new AiError(lost);
       flush();
       return { cut: out.cut };
     } catch (err) {

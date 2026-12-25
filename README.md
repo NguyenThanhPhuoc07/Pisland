@@ -23,7 +23,9 @@ Bộ dịch là [Bergamot](https://github.com/browsermt/bergamot-translator) và
 ## Hỏi AI
 Tab **Hỏi AI** trên đảo trò chuyện với model chạy ngay trên máy tính qua [Ollama](https://ollama.com): câu hỏi không rời khỏi máy và hội thoại không được lưu lại. Cần cài Ollama và tải ít nhất một model, ví dụ `ollama pull qwen3.5:9b` (6,5 GB, chạy tốt với card đồ hoạ 8 GB). Pisland tự nhận các model đã có và bỏ qua các model đám mây của Ollama.
 
-**AI cloud:** nếu muốn, bạn có thể dùng Gemini, ChatGPT hoặc Claude bằng API key của mình, thêm trong **Cài đặt → Hỏi AI** của cửa sổ Pisland rồi chọn ở nút tên model trên đảo. Khi đó câu hỏi, ảnh và hội thoại được gửi tới hãng tương ứng, và hãng có thể tính tiền theo lượng dùng. Pisland chỉ dùng dịch vụ cloud khi bạn chọn; phần đã nói với AI khác trước đó không được gửi theo.
+**Gói ChatGPT của bạn:** trong **Cài đặt → Hỏi AI → ChatGPT** của cửa sổ Pisland, bấm **Tiếp tục với ChatGPT** để đăng nhập bằng gói Go, Plus hoặc Pro. Không cần API key và không phải mua thêm credit; câu hỏi được tính vào [hạn mức gói](https://chatgpt.com/settings/usage). Đây là tính năng [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) của OpenAI, còn ở dạng xem trước.
+
+**API key:** cũng ở đó, bạn có thể dùng Gemini, OpenAI hoặc Claude bằng API key của mình. Chọn AI trả lời ở nút tên model trên đảo. Với các dịch vụ cloud, câu hỏi, ảnh và hội thoại được gửi tới hãng tương ứng, và hãng có thể tính tiền theo lượng dùng. Pisland chỉ dùng dịch vụ cloud khi bạn chọn; phần đã nói với AI khác trước đó không được gửi theo.
 
 - **Enter** để gửi, **Shift+Enter** để xuống dòng.
 - **Ctrl+V** để dán ảnh trong clipboard (ảnh chụp màn hình, ảnh sao chép từ trình duyệt hoặc Explorer) rồi hỏi về ảnh, tối đa 3 ảnh mỗi câu. Cần model đọc được ảnh, như `qwen3.5:9b`.
@@ -53,7 +55,7 @@ npm run dist     # đóng gói .exe (cài đặt, portable, gỡ cài đặt) v�
 - `src/main/server.js`: máy chủ HTTP + WebSocket (ghép nối, nhận/gửi file dạng luồng, hỗ trợ Range để xem video).
 - `src/main/main.js`: Electron gồm đảo, cửa sổ chính, khay hệ thống và IPC.
 - `src/main/translate*.js`: dịch offline (gói ngôn ngữ, nhận diện ngôn ngữ, bộ dịch chạy trong luồng riêng).
-- `src/main/ai.js`: hỏi đáp với AI trên máy qua Ollama. `src/main/ai-cloud.js`: Gemini, ChatGPT, Claude.
+- `src/main/ai.js`: hỏi đáp với AI trên máy qua Ollama. `src/main/ai-cloud.js`: ChatGPT, Gemini, OpenAI, Claude. `src/main/chatgpt-login.js`: đăng nhập bằng gói ChatGPT.
 - `src/uninstall/`: chương trình gỡ cài đặt, biên dịch bằng `scripts/build-uninstaller.js`.
 - `src/renderer/`: giao diện đảo (`island.*`) và cửa sổ chính (`panel.*`).
 - `src/web/`: trang web cho điện thoại.
@@ -62,7 +64,7 @@ npm run dist     # đóng gói .exe (cài đặt, portable, gỡ cài đặt) v�
 ## Bảo mật
 - Mã QR chứa một mã ngẫu nhiên chỉ dùng được một lần. Mỗi thiết bị mới phải được bấm cho phép trên máy tính.
 - Thiết bị đã ghép nối dùng khoá riêng; máy tính chỉ lưu bản băm SHA-256 của khoá.
-- API key của dịch vụ AI được Windows mã hoá (DPAPI) cho riêng tài khoản của bạn, và không bao giờ được đưa ra giao diện hay điện thoại.
+- API key và phiên đăng nhập của dịch vụ AI được Windows mã hoá (DPAPI) cho riêng tài khoản của bạn, và không bao giờ được đưa ra giao diện hay điện thoại.
 - Gói ngôn ngữ tải về được kiểm tra mã MD5 ghi sẵn trong app trước khi dùng.
 - Tên file nhận được được làm sạch để không ghi ra ngoài thư mục lưu.
 - Kết nối dùng HTTP trong mạng nội bộ (không mã hoá). Chỉ nên dùng trên Wi-Fi bạn tin tưởng.

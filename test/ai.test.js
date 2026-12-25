@@ -179,6 +179,7 @@ test('explains what went wrong at a cloud service', async (t) => {
   await assert.rejects(ask('claude', [200, [{ type: 'message_delta', delta: { stop_reason: 'refusal' } }]]), /từ chối/);
   await assert.rejects(ask('gemini', [200, [{ promptFeedback: { blockReason: 'SAFETY' } }]]), /từ chối/);
   await assert.rejects(ask('openai', [200, [{ type: 'error', message: 'boom' }]]), AiError);
+  await assert.rejects(ask('openai', [200, [{ type: 'response.output_text.delta', delta: 'nửa' }]]), /Mất kết nối/); // cut off
   const f = await fakeCloud(t, [200, []]);
   await assert.rejects(f.cloud(f.keys).ask({ provider: 'gemini', model: 'm', messages: [{ role: 'user', content: 'x' }] }, () => {}), /Chưa có API key/);
 });

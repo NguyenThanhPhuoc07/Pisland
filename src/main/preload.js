@@ -8,7 +8,7 @@ const INVOKE = new Set([
   'token:rotate', 'files:pick', 'island:toggle', 'app:quit', 'media:get', 'media:cmd', 'media:open', 'island:minimize', 'island:menu',
   'island:passive',
   'translate:run', 'translate:langs', 'translate:install', 'translate:cancel', 'translate:remove', 'translate:phonetic', 'voices:add', 'clipboard:read',
-  'ai:state', 'ai:ask', 'ai:stop', 'ai:warm', 'ai:launch', 'ai:set', 'ai:key', 'ai:key-remove', 'ai:cloud-models', 'ai:cloud-model',
+  'ai:state', 'ai:ask', 'ai:stop', 'ai:warm', 'ai:launch', 'ai:set', 'ai:key', 'ai:key-remove', 'ai:login', 'ai:login-cancel', 'ai:logout', 'ai:cloud-models', 'ai:cloud-model',
 ]);
 const EVENTS = new Set(['state', 'transfers', 'history', 'notify', 'panel:tab', 'media', 'island:pointer', 'translate:progress', 'ai:delta', 'ai:changed']);
 

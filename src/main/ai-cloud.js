@@ -14,7 +14,43 @@ const ANSWER = 16000; // Claude wants a limit; its thinking counts too
 /** Newest first; the first one that `want` lists, or else the newest, is the one to start with. */
 const byAge = (list) => list.sort((a, b) => b.at - a.at).map(({ at, ...m }) => m);
 
+const openAiRequest = (model, system, messages) => ['/v1/responses', {
+  model,
+  stream: true,
+  store: false,
+  instructions: system,
+  input: messages.map((m) => ({
+    role: m.role,
+    content: m.images ? [...m.images.map((x) => ({ type: 'input_image', image_url: `data:image/jpeg;base64,${x}` })), { type: 'input_text', text: m.content }] : m.content,
+  })),
+}];
+
+function openAiEvent(d, out) {
+  if (d.type === 'response.output_text.delta' || d.type === 'response.refusal.delta') out.add(d.delta);
+  else if (d.type === 'response.completed') out.done = true;
+  else if (d.type === 'response.incomplete') {
+    const why = d.response && d.response.incomplete_details && d.response.incomplete_details.reason;
+    if (why === 'content_filter') throw new AiError('ChatGPT từ chối trả lời câu này');
+    out.cut = out.done = true;
+  } else if (d.type === 'response.failed') throw explain(this, 500, d.response && d.response.error);
+  else if (d.type === 'error') throw explain(this, 500, d.error || d);
+}
+
 const PROVIDERS = {
+  chatgpt: {
+    name: 'ChatGPT',
+    company: 'OpenAI',
+    login: true, // the user's own plan, see chatgpt-login.js
+    ends: true,
+    host: 'https://api.openai.com',
+    headers: (token) => ({ Authorization: `Bearer ${token}` }),
+    list: '/v1/models',
+    first: [], // OpenAI puts them in order
+    models: (d) => (d.models || []).filter((m) => m.visibility === 'list')
+      .map((m) => ({ id: m.slug, name: m.display_name || m.slug, vision: !Array.isArray(m.input_modalities) || m.input_modalities.includes('image') })),
+    ask: openAiRequest,
+    read: openAiEvent,
+  },
   gemini: {
     name: 'Gemini',
     company: 'Google',
@@ -43,8 +79,9 @@ const PROVIDERS = {
     },
   },
   openai: {
-    name: 'ChatGPT',
+    name: 'OpenAI API',
     company: 'OpenAI',
+    ends: true,
     keyUrl: 'https://platform.openai.com/settings/organization/api-keys',
     host: 'https://api.openai.com',
     headers: (key) => ({ Authorization: `Bearer ${key}` }),
@@ -54,25 +91,8 @@ const PROVIDERS = {
     models: (d) => byAge((d.data || [])
       .filter((m) => /^(gpt-|o\d|chatgpt-)/.test(m.id) && !/audio|realtime|image|tts|transcribe|search|instruct|codex|embed|moderation|live|-\d{4}(-\d{2}-\d{2})?$/.test(m.id))
       .map((m) => ({ id: m.id, name: m.id, vision: !/^gpt-(3|4$|4-)|^o\d-mini/.test(m.id), at: m.created || 0 }))),
-    ask: (model, system, messages) => ['/v1/responses', {
-      model,
-      stream: true,
-      store: false,
-      instructions: system,
-      input: messages.map((m) => ({
-        role: m.role,
-        content: m.images ? [...m.images.map((x) => ({ type: 'input_image', image_url: `data:image/jpeg;base64,${x}` })), { type: 'input_text', text: m.content }] : m.content,
-      })),
-    }],
-    read(d, out) {
-      if (d.type === 'response.output_text.delta' || d.type === 'response.refusal.delta') out.add(d.delta);
-      else if (d.type === 'response.incomplete') {
-        const why = d.response && d.response.incomplete_details && d.response.incomplete_details.reason;
-        if (why === 'content_filter') throw new AiError('ChatGPT từ chối trả lời câu này');
-        out.cut = true;
-      } else if (d.type === 'response.failed') throw explain(this, 500, d.response && d.response.error);
-      else if (d.type === 'error') throw explain(this, 500, d.error || d);
-    },
+    ask: openAiRequest,
+    read: openAiEvent,
   },
   claude: {
     name: 'Claude',
@@ -109,6 +129,9 @@ function explain(p, status, error) {
   const e = error || {};
   const all = `${e.type || ''} ${e.code || ''} ${e.status || ''} ${JSON.stringify(e.details || '')} ${e.message || ''}`;
   console.error('[ai]', p.name, status, all.replace(/\S*(?:sk-|AIza|AQ\.)\S*/g, '…').slice(0, 300));
+  if (/usage_limit_exceeded/.test(all) && p.login) return new AiError('Đã hết hạn mức ChatGPT dành cho Pisland. Xem ở nút Hạn mức');
+  if (/user_not_eligible/.test(all) || (p.login && status === 403)) return new AiError('Tài khoản ChatGPT hoặc khu vực này chưa dùng được trong ứng dụng khác. Tính năng này cần gói Go, Plus hoặc Pro');
+  if (p.login && status === 401) return new AiError('OpenAI không nhận phiên đăng nhập này, hãy đăng nhập lại trong Cài đặt');
   if (status === 401 || /API_KEY_INVALID|invalid_api_key|authentication_error/.test(all)) return new AiError(`API key của ${p.name} không đúng hoặc đã hết hạn`);
   if (status === 402 || /insufficient_quota|credit.balance|spend_limit|billing_error/i.test(all)) return new AiError(`Tài khoản ${p.company} đã hết tiền hoặc chưa bật thanh toán`);
   if (status === 429 || /rate_limit|RESOURCE_EXHAUSTED/.test(all)) return new AiError(`Đã hết lượt hỏi ${p.name} lúc này, hãy thử lại sau`);
@@ -151,9 +174,10 @@ class Keys {
 }
 
 class CloudAi extends Asker {
-  /** `hosts` replaces the services' addresses, for tests. */
-  constructor(keys, fetcher = fetch, hosts = {}) {
+  /** `hosts` replaces the services' addresses, for tests. `login` is a ChatGptLogin. */
+  constructor(keys, fetcher = fetch, hosts = {}, login = null) {
     super();
+    this.login = login;
     this.keys = keys;
     this.fetch = fetcher;
     this.hosts = hosts;
@@ -164,30 +188,45 @@ class CloudAi extends Asker {
     return PROVIDERS[id];
   }
 
+  /** Whether there is a key, or somebody signed in. */
+  ready(id) { return PROVIDERS[id].login ? !!this.login && this.login.signedIn : this.keys.has(id); }
+
+  /** The key or, for a service one signs in to, a token. `renew`: the last one was refused. */
+  async secret(id, renew) {
+    const p = this.provider(id);
+    if (p.login) return this.login.token(renew);
+    const key = this.keys.get(id);
+    if (!key) throw new AiError(`Chưa có API key của ${p.name}. Hãy thêm trong Cài đặt`);
+    return key;
+  }
+
   async call(id, key, url, opts) {
     const p = this.provider(id);
-    const r = await this.fetch((this.hosts[id] || p.host) + url, { ...opts, headers: { 'Content-Type': 'application/json', ...p.headers(key) } });
+    const send = (k) => this.fetch((this.hosts[id] || p.host) + url, { ...opts, headers: { 'Content-Type': 'application/json', ...p.headers(k) } });
+    let r = await send(key);
+    if (r.status === 401 && p.login) r = await send(await this.secret(id, true));
     if (r.ok) return r;
     const d = await r.json().catch(() => ({}));
-    throw explain(p, r.status, d.error);
+    throw explain(p, r.status, d.error || { message: String(d.detail || '') });
   }
 
   /** The models a key can use: [{ id, name, vision, max? }], and the one to start with. */
-  async models(id, key = this.keys.get(id)) {
+  async models(id, given) {
     const p = this.provider(id);
-    if (!key) throw new AiError(`Chưa có API key của ${p.name}`);
+    const key = given || await this.secret(id);
     let d;
     try { d = await (await this.call(id, key, p.list, { signal: AbortSignal.timeout(15000) })).json(); } catch (err) {
       if (err instanceof AiError) throw err;
       throw new AiError(`Không kết nối được tới ${p.company}, hãy kiểm tra Internet`);
     }
     const models = p.models(d);
-    if (!models.length) throw new AiError('Key này không dùng được model chat nào');
+    if (!models.length) throw new AiError(p.login ? 'Tài khoản ChatGPT này không có model nào dùng được ở đây' : 'Key này không dùng được model chat nào');
     return { models, first: p.first.map((f) => models.find((m) => m.id === f)).find(Boolean) || models[0] };
   }
 
   /** Checks a key with the service and keeps it if it works. */
   async setKey(id, key) {
+    if (this.provider(id).login) throw new AiError('Dịch vụ này dùng đăng nhập, không dùng key');
     const k = String(key || '').trim();
     if (!k || k.length > 500 || /[^\x21-\x7e]/.test(k)) throw new AiError('Key này không hợp lệ, hãy sao chép lại');
     const found = await this.models(id, k);
@@ -198,11 +237,13 @@ class CloudAi extends Asker {
   async ask({ provider, model, max, messages }, onDelta) {
     checkQuestion(messages);
     const p = this.provider(provider);
-    const key = this.keys.get(provider);
-    if (!key) throw new AiError(`Chưa có API key của ${p.name}. Hãy thêm trong Cài đặt`);
     const [url, body] = p.ask(model, systemPrompt(), fitMessages(messages, ROOM), max);
     return this.stream(
-      (signal) => this.call(provider, key, url, { method: 'POST', body: JSON.stringify(body), signal }),
+      async (signal) => {
+        const key = await this.secret(provider);
+        signal.throwIfAborted();
+        return this.call(provider, key, url, { method: 'POST', body: JSON.stringify(body), signal });
+      },
       (line, out) => { // server-sent events; every "data:" line is one JSON object
         if (!line.startsWith('data:')) return;
         const data = line.slice(5).trim();
@@ -210,6 +251,7 @@ class CloudAi extends Asker {
       },
       onDelta,
       `Mất kết nối với ${p.company}, hãy kiểm tra Internet`,
+      p.ends,
     );
   }
 }
