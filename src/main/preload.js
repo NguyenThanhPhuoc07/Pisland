@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const INVOKE = new Set([
-  'state:get', 'history:get', 'send:files', 'send:text', 'send:clipboard', 'pair:respond',
+  'state:get', 'history:get', 'send:files', 'send:text', 'send:clipboard', 'pair:respond', 'peers:search', 'peers:pair',
   'file:open', 'file:show', 'file:drag-ready', 'file:drag', 'folder:open', 'open:panel', 'island:resize', 'clipboard:write', 'open:url',
   'device:remove', 'history:remove', 'history:clear', 'settings:set', 'settings:chooseFolder',
   'token:rotate', 'files:pick', 'island:toggle', 'app:quit', 'media:get', 'media:cmd', 'media:open', 'island:minimize', 'island:menu',

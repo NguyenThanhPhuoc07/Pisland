@@ -106,6 +106,12 @@ function lanAddresses(routeIp = '') {
   return out.sort((x, y) => y.score - x.score);
 }
 
+/** A device name from outside: one short line without control characters. */
+function cleanName(raw, fallback = 'Điện thoại') {
+  const s = String(raw || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40);
+  return s || fallback;
+}
+
 function randomToken(bytes = 18) {
   return crypto.randomBytes(bytes).toString('base64url');
 }
@@ -129,5 +135,5 @@ function formatBytes(n) {
 
 module.exports = {
   mimeOf, kindOf, sanitizeFileName, uniquePath, lanAddresses, defaultRouteIp, randomToken,
-  hashKey, safeEqualHex, formatBytes,
+  hashKey, safeEqualHex, formatBytes, cleanName,
 };

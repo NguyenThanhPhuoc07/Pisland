@@ -182,3 +182,20 @@ select:focus, input:focus { border-color: var(--blue); }
 .pack button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); cursor: pointer; }
 .pack button:hover { background: rgba(255,255,255,.1); color: #fff; }
 .pack button:disabled { opacity: .4; cursor: default; }
+
+/* another PC */
+.connect[hidden], .pcs[hidden], .pcform[hidden] { display: none; }
+.seg.kind { margin-bottom: 20px; }
+.pcs { max-width: 680px; }
+.pcs p { margin: 0 0 18px; color: var(--muted); }
+.pcs > .btn { margin-top: 10px; }
+.pcs > .btn[hidden] { display: none; }
+.pcform { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; padding: 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--blue); }
+.pcform small { color: var(--muted); }
+.pcform .bad { color: #fca5a5; }
+.pcform input { background: var(--bg); }
+#pcAddress { flex: 1; min-width: 0; }
+#pcCode { width: 112px; text-align: center; font-weight: 600; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+.pccode { text-align: right; }
+.pccode b { display: block; font-size: 22px; letter-spacing: .08em; font-variant-numeric: tabular-nums; line-height: 1.2; user-select: all; }
+.pccode small { color: var(--faint); font-variant-numeric: tabular-nums; }

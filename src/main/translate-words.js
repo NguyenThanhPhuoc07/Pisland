@@ -220,6 +220,12 @@ wad=nắm, cuộn; waddle=đi lạch bạch; waft=thoảng đưa; wag=vẫy (đu
 welt=vết lằn; whet=kích thích, mài; whew=phù; whip=roi, quất; whittle=gọt, đẽo; whiz=lao vút, chuyên gia; whoa=ồ, khoan đã; wicket=cọc gôn cricket; wigwam=lều của thổ dân; wince=nhăn mặt vì đau; windowpane=ô kính cửa sổ
 wiry=gầy mà chắc; wisp=làn, lọn; wizened=nhăn nheo; wok=chảo sâu lòng; woo=tán tỉnh; wordy=dài dòng; wove=đã dệt; wring=vắt; wrung=đã vắt; wry=châm biếm, gượng gạo; xenophobia=nạn bài ngoại; xylophone=mộc cầm; yak=bò Tây Tạng
 yap=sủa ăng ẳng; yelp=kêu ăng ẳng; yodel=hát đổi giọng; yoga=yoga; yokel=người nhà quê; yowl=gào; zillion=vô số; zip=khoá kéo, kéo khoá; zombie=thây ma; zoologist=nhà động vật học
+distinct=khác biệt, riêng biệt; select=chọn, lựa chọn; where=ở đâu, nơi mà; from=từ; join=tham gia, nối; insert=chèn; create=tạo; drop=thả, làm rơi, xoá bỏ
+table=bàn, bảng; view=xem, khung nhìn; function=chức năng, hàm; constraint=ràng buộc, hạn chế; unique=duy nhất, độc đáo; primary=chính, sơ cấp
+rollback=hoàn tác, quay lui; commit=cam kết, xác nhận; union=liên minh, phép hợp; order=thứ tự, đơn hàng, lệnh; offset=độ lệch, bù đắp; count=đếm, số lượng
+min=tối thiểu, phút; cast=đúc, ép kiểu, dàn diễn viên; record=bản ghi, ghi lại, kỷ lục; field=cánh đồng, lĩnh vực, trường; string=chuỗi, sợi dây
+variable=biến, có thể thay đổi; branch=nhánh, chi nhánh, cành; override=ghi đè; references=tài liệu tham khảo, tham chiếu; abstract=trừu tượng, tóm tắt
+exists=tồn tại; exit=lối ra, thoát; stack=ngăn xếp, chồng; clustered=gom cụm; return=trở về, trả lại; set=đặt, tập hợp, bộ; grant=cấp, trợ cấp; raiserror=báo lỗi
 preview=xem trước; previewer=trình xem trước; playoff=trận đấu vòng loại trực tiếp; layover=quá cảnh; hatchback=xe hatchback; freelancer=người làm việc tự do; demo=bản dùng thử; mononucleosis=bệnh tăng bạch cầu đơn nhân; cola=nước cola
 `;
 

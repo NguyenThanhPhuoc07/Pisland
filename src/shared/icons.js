@@ -9,6 +9,7 @@
     audio: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
     text: '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/>',
     phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
+    pc: '<rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M8.5 20h7"/><path d="M12 16v4"/>',
     ai: '<path d="M11 4.5 12.8 9.2 17.5 11 12.8 12.8 11 17.5 9.2 12.8 4.5 11 9.2 9.2z"/><path d="M18.5 3.5v4"/><path d="M16.5 5.5h4"/><path d="M18.5 16.5v4"/><path d="M16.5 18.5h4"/>',
     stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor"/>',
     cloud: '<path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 10.6a4 4 0 0 1-.5 7.9z"/>',

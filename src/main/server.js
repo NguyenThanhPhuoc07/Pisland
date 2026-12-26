@@ -7,8 +7,9 @@ const { EventEmitter } = require('events');
 const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
 const {
-  mimeOf, kindOf, sanitizeFileName, uniquePath, lanAddresses, defaultRouteIp, randomToken, hashKey, safeEqualHex,
+  mimeOf, kindOf, sanitizeFileName, uniquePath, lanAddresses, defaultRouteIp, randomToken, hashKey, safeEqualHex, cleanName,
 } = require('./util');
+const { Peers, proofOf } = require('./peers');
 
 const MAX_PENDING = 3;
 const PAIR_TIMEOUT_MS = 90_000;
@@ -17,11 +18,6 @@ const MAX_TEXT = 100_000;
 const OTP_TTL_MS = 120_000; // a code is shown for 2 minutes, then replaced
 const OTP_IP_LIMIT = 5; // wrong codes allowed per address per minute
 const OTP_GLOBAL_LIMIT = 10; // wrong codes (from anyone) before the current code is replaced
-
-function cleanName(raw, fallback = 'Điện thoại') {
-  const s = String(raw || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40);
-  return s || fallback;
-}
 
 function contentDisposition(type, name) {
   const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
@@ -40,7 +36,7 @@ function sendJson(res, status, body) {
 
 /**
  * LAN server: serves the phone web page, pairs phones, receives uploads and serves
- * files the PC offers. Emits:
+ * files the PC offers. Another PC running Pisland connects the same way (see peers.js). Emits:
  *   'change'        devices / pending requests / address changed
  *   'transfers'     live transfer progress (array)
  *   'history'       history list changed
@@ -48,7 +44,7 @@ function sendJson(res, status, body) {
  *   'notify'        { kind: 'received'|'text'|'offered'|'delivered'|'error', ... }
  */
 class TransferServer extends EventEmitter {
-  constructor({ store, webDir, sharedDir }) {
+  constructor({ store, webDir, sharedDir, peers }) {
     super();
     this.store = store;
     this.webDir = webDir;
@@ -72,6 +68,7 @@ class TransferServer extends EventEmitter {
     this.http.requestTimeout = 0;
     this.http.timeout = 0;
     this.http.keepAliveTimeout = 10_000;
+    this.peers = new Peers(this, peers);
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
     this.http.on('upgrade', (req, socket, head) => {
       if (!req.url.startsWith('/ws')) return socket.destroy();
@@ -101,6 +98,7 @@ class TransferServer extends EventEmitter {
       this.heartbeat = setInterval(() => this.pingAll(), 25_000);
       this.ipWatch = setInterval(() => this.refreshIps(), 5_000);
       this.ticker = setInterval(() => this.tick(), 400);
+      this.peers.start();
       return port;
     });
   }
@@ -108,6 +106,7 @@ class TransferServer extends EventEmitter {
   stop() {
     clearInterval(this.heartbeat); clearInterval(this.ipWatch); clearInterval(this.ticker);
     clearTimeout(this.otpTimer);
+    this.peers.stop();
     for (const ws of this.wss.clients) ws.terminate();
     this.http.close();
   }
@@ -182,8 +181,9 @@ class TransferServer extends EventEmitter {
       url: this.url,
       otp: this.otp ? { code: this.otp.code, expiresAt: this.otp.expiresAt } : null,
       devices: this.store.deviceList().map((d) => ({
-        id: d.id, name: d.name, online: this.isOnline(d.id), lastSeen: d.lastSeen, addedAt: d.addedAt,
+        id: d.id, name: d.name, kind: d.kind || 'phone', online: this.isOnline(d.id), lastSeen: d.lastSeen, addedAt: d.addedAt,
       })),
+      nearby: this.peers.nearby(),
       pending: [...this.pending.values()].map(({ id, name, ip, time }) => ({ id, name, ip, time })),
     };
   }
@@ -223,12 +223,12 @@ class TransferServer extends EventEmitter {
 
   // ---------- devices ----------
 
-  isOnline(id) { const s = this.sockets.get(id); return !!(s && s.size); }
+  isOnline(id) { const s = this.sockets.get(id); return !!(s && s.size) || this.peers.isOnline(id); }
 
   authDevice(id, key) {
     if (!id || !key) return null;
     const d = this.store.getDevice(String(id));
-    return d && safeEqualHex(d.keyHash, hashKey(key)) ? d : null;
+    return d && d.keyHash && safeEqualHex(d.keyHash, hashKey(key)) ? d : null;
   }
 
   send(ws, msg) {
@@ -244,6 +244,7 @@ class TransferServer extends EventEmitter {
     ws.on('pong', () => { ws.isAlive = true; });
     ws.on('error', () => {});
     const q = new URL(req.url, 'http://local').searchParams;
+    if (q.get('pc') === this.store.s.pcId) { this.send(ws, { type: 'self' }); return ws.close(4006); }
     const dev = this.authDevice(q.get('d'), q.get('k'));
     if (dev) return this.attach(ws, dev);
 
@@ -279,9 +280,12 @@ class TransferServer extends EventEmitter {
         this.send(ws, { type: result === 'locked' ? 'otp-locked' : 'otp-wrong' });
         return ws.close(4005);
       }
-      const name = cleanName(q.get('n'));
-      this.rotateOtp(); // one code, one phone
-      this.createDevice(ws, name);
+      const isPc = q.get('kind') === 'pc';
+      const pcId = isPc && /^[\w-]{6,40}$/.test(q.get('pc') || '') ? q.get('pc') : '';
+      const name = cleanName(q.get('n'), isPc ? 'Máy tính' : undefined);
+      this.rotateOtp(); // one code, one device
+      if (pcId) this.removeTwins(pcId);
+      this.createDevice(ws, name, isPc ? { kind: 'pc', pcId } : {});
       this.emit('notify', { kind: 'paired', name, via: 'otp' });
       return undefined;
     }
@@ -305,10 +309,10 @@ class TransferServer extends EventEmitter {
     this.createDevice(r.ws, r.name);
   }
 
-  createDevice(ws, name) {
+  createDevice(ws, name, more = {}) {
     const key = randomToken(24);
     const dev = {
-      id: randomToken(9), name, keyHash: hashKey(key), addedAt: Date.now(), lastSeen: Date.now(),
+      id: randomToken(9), name, keyHash: hashKey(key), addedAt: Date.now(), lastSeen: Date.now(), ...more,
     };
     this.store.addDevice(dev);
     this.send(ws, { type: 'approved', deviceId: dev.id, key });
@@ -322,7 +326,7 @@ class TransferServer extends EventEmitter {
     this.sockets.get(dev.id).add(ws);
     this.store.updateDevice(dev.id, { lastSeen: Date.now() });
     this.send(ws, {
-      type: 'hello', pcName: this.store.s.pcName, deviceId: dev.id, deviceName: dev.name,
+      type: 'hello', pcName: this.store.s.pcName, pcId: this.store.s.pcId, deviceId: dev.id, deviceName: dev.name,
       items: this.backlog(dev.id),
     });
     ws.on('message', (raw) => {
@@ -343,12 +347,7 @@ class TransferServer extends EventEmitter {
     const dev = this.store.getDevice(deviceId);
     if (!dev || !msg || typeof msg !== 'object') return;
     if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
-      const entry = this.store.addHistory({
-        id: randomToken(9), kind: 'text', direction: 'in', deviceId, deviceName: dev.name,
-        text: msg.text.slice(0, MAX_TEXT), time: Date.now(), status: 'done',
-      });
-      this.emit('history');
-      this.emit('notify', { kind: 'text', entry });
+      this.addText(dev, msg.text);
     } else if (msg.type === 'rename') {
       this.store.updateDevice(deviceId, { name: cleanName(msg.name, dev.name) });
       this.emit('change');
@@ -357,7 +356,28 @@ class TransferServer extends EventEmitter {
     }
   }
 
+  addText(dev, text) {
+    const entry = this.store.addHistory({
+      id: randomToken(9), kind: 'text', direction: 'in', deviceId: dev.id, deviceName: dev.name,
+      text: text.slice(0, MAX_TEXT), time: Date.now(), status: 'done',
+    });
+    this.emit('history');
+    this.emit('notify', { kind: 'text', entry });
+  }
+
+  /** This PC has a new name: the other PCs show it at once. */
+  renamed() {
+    this.peers.renamed();
+    for (const id of this.sockets.keys()) this.sendToDevice(id, { type: 'name', name: this.store.s.pcName });
+  }
+
+  /** Two PCs are paired once: a new pairing replaces the one before, whichever side made it. */
+  removeTwins(pcId) {
+    for (const d of this.store.deviceList().filter((x) => x.pcId === pcId)) this.revokeDevice(d.id);
+  }
+
   revokeDevice(id) {
+    this.peers.drop(id);
     for (const ws of this.sockets.get(id) || []) {
       this.send(ws, { type: 'revoked' });
       ws.close(4004);
@@ -386,6 +406,14 @@ class TransferServer extends EventEmitter {
       .map((h) => this.toPhoneItem(h));
   }
 
+  /** What still has to go to a PC that this one connects to, oldest first. */
+  waiting(deviceId) {
+    const since = Date.now() - BACKLOG_MS;
+    return this.store.historyList()
+      .filter((h) => h.direction === 'out' && h.deviceId === deviceId && h.status === 'waiting' && h.time >= since)
+      .reverse();
+  }
+
   targetDevices(deviceIds) {
     const all = this.store.deviceList();
     if (!deviceIds || !deviceIds.length) return all.filter((d) => this.isOnline(d.id));
@@ -395,7 +423,7 @@ class TransferServer extends EventEmitter {
   async sendFiles(paths, deviceIds) {
     const devices = this.targetDevices(deviceIds);
     if (!devices.length) {
-      this.emit('notify', { kind: 'error', message: 'Chưa có điện thoại nào kết nối' });
+      this.emit('notify', { kind: 'error', message: 'Chưa có thiết bị nào kết nối' });
       return { sent: 0 };
     }
     const files = [];
@@ -414,13 +442,15 @@ class TransferServer extends EventEmitter {
         id: randomToken(9), kind: 'file', direction: 'out', deviceId: dev.id, deviceName: dev.name,
         name: f.name, size: f.size, path: f.path, time: Date.now(), status: 'waiting',
       }));
-      this.sendToDevice(dev.id, { type: 'offer', items: items.map((h) => this.toPhoneItem(h)) });
+      if (dev.link) this.peers.link(dev.id).flush();
+      else this.sendToDevice(dev.id, { type: 'offer', items: items.map((h) => this.toPhoneItem(h)) });
     }
     this.emit('history');
     this.emit('notify', {
       kind: 'offered', count: files.length, names: files.map((f) => f.name),
       paths: files.map((f) => f.path), devices: devices.map((d) => d.name),
       offline: devices.filter((d) => !this.isOnline(d.id)).map((d) => d.name),
+      phones: devices.filter((d) => d.kind !== 'pc').map((d) => d.name), // these fetch the file by hand
     });
     return { sent: files.length };
   }
@@ -430,15 +460,16 @@ class TransferServer extends EventEmitter {
     if (!text.trim()) return { sent: 0 };
     const devices = this.targetDevices(deviceIds);
     if (!devices.length) {
-      this.emit('notify', { kind: 'error', message: 'Chưa có điện thoại nào kết nối' });
+      this.emit('notify', { kind: 'error', message: 'Chưa có thiết bị nào kết nối' });
       return { sent: 0 };
     }
     for (const dev of devices) {
       const h = this.store.addHistory({
         id: randomToken(9), kind: 'text', direction: 'out', deviceId: dev.id, deviceName: dev.name,
-        text, time: Date.now(), status: 'done',
+        text, time: Date.now(), status: dev.link ? 'waiting' : 'done',
       });
-      this.sendToDevice(dev.id, { type: 'offer', items: [this.toPhoneItem(h)] });
+      if (dev.link) this.peers.link(dev.id).flush();
+      else this.sendToDevice(dev.id, { type: 'offer', items: [this.toPhoneItem(h)] });
     }
     this.emit('history');
     this.emit('notify', { kind: 'text-sent', devices: devices.map((d) => d.name) });
@@ -452,9 +483,19 @@ class TransferServer extends EventEmitter {
     const p = u.pathname;
     if (req.method === 'PUT' && p === '/api/upload') return this.handleUpload(req, res);
     if (req.method === 'GET' && p.startsWith('/api/file/')) return this.handleDownload(req, res, u);
+    if (req.method === 'GET' && p === '/api/proof') return this.handleProof(req, res, u);
     if (req.method === 'GET' && p === '/api/ping') return sendJson(res, 200, { ok: true });
     if (req.method === 'GET' || req.method === 'HEAD') return this.serveStatic(req, res, p);
     return sendJson(res, 405, { error: 'method' });
+  }
+
+  /** Another PC checks that this is really the one it paired with, before it sends its key. */
+  handleProof(req, res, u) {
+    const challenge = u.searchParams.get('c') || '';
+    const dev = this.store.getDevice(u.searchParams.get('d') || '');
+    if (!/^[\w-]{22,64}$/.test(challenge)) return sendJson(res, 400, { error: 'challenge' });
+    if (!dev || !dev.keyHash) return sendJson(res, 404, { error: 'not found', pcId: this.store.s.pcId });
+    return sendJson(res, 200, { proof: proofOf(dev.keyHash, challenge, req.socket.localAddress, req.socket.localPort) });
   }
 
   serveStatic(req, res, p) {
@@ -486,48 +527,61 @@ class TransferServer extends EventEmitter {
     if (!dev) { req.resume(); return sendJson(res, 401, { error: 'auth' }); }
     let rawName = 'file';
     try { rawName = decodeURIComponent(String(req.headers['x-file-name'] || 'file')); } catch { /* keep */ }
-    const name = sanitizeFileName(rawName);
-    const size = Number(req.headers['content-length']);
+    this.receive(req, dev, rawName, Number(req.headers['content-length'] ?? NaN)).then(
+      (entry) => sendJson(res, 200, { ok: true, name: entry.name }),
+      (err) => {
+        req.resume();
+        if (!res.headersSent && !res.destroyed) sendJson(res, err.code === 'incomplete' ? 400 : 500, { error: err.code });
+      },
+    );
+    return undefined;
+  }
+
+  /** Streams one file from a device into the save folder. Resolves with its history entry. */
+  receive(stream, dev, rawName, size) {
+    const fail = (code, message, final) => Object.assign(new Error(message), { code, final });
     const dir = this.store.s.saveDir;
-    try { fs.mkdirSync(dir, { recursive: true }); } catch (err) {
-      req.resume();
-      this.emit('notify', { kind: 'error', message: `Không tạo được thư mục lưu: ${dir}` });
-      return sendJson(res, 500, { error: 'savedir' });
+    try { fs.mkdirSync(dir, { recursive: true }); } catch {
+      this.emit('notify', { kind: 'error', title: 'Không nhận được file', message: `Không tạo được thư mục lưu: ${dir}` });
+      stream.resume();
+      return Promise.reject(fail('savedir', 'không tạo được thư mục lưu', true));
     }
-    const target = uniquePath(dir, name);
+    const target = uniquePath(dir, sanitizeFileName(rawName));
     const part = `${target}.part`;
     const t = this.addTransfer({
       id: randomToken(8), direction: 'in', deviceId: dev.id, deviceName: dev.name,
       name: path.basename(target), size: Number.isFinite(size) ? size : 0, bytes: 0,
     });
-    req.on('data', (chunk) => { t.bytes += chunk.length; });
+    stream.on('data', (chunk) => { t.bytes += chunk.length; });
     const out = fs.createWriteStream(part, { flags: 'wx' });
-    pipeline(req, out, (err) => {
-      const complete = !err && (!Number.isFinite(size) || t.bytes === size);
-      if (!complete) {
-        this.endTransfer(t.id);
-        fs.unlink(part, () => {});
-        if (!res.headersSent && !res.destroyed) sendJson(res, 400, { error: 'incomplete' });
-        return;
-      }
-      let finalPath = target;
-      if (fs.existsSync(finalPath)) finalPath = uniquePath(dir, path.basename(target));
-      fs.rename(part, finalPath, (renameErr) => {
-        this.endTransfer(t.id);
-        if (renameErr) {
+    return new Promise((resolve, reject) => {
+      pipeline(stream, out, (err) => {
+        const complete = !err && (!Number.isFinite(size) || t.bytes === size);
+        if (!complete) {
+          this.endTransfer(t.id);
           fs.unlink(part, () => {});
-          return sendJson(res, 500, { error: 'rename' });
+          reject(fail('incomplete', err && err.code === 'ENOSPC' ? 'ổ đĩa đã đầy' : 'mất kết nối giữa chừng'));
+          return;
         }
-        const entry = this.store.addHistory({
-          id: randomToken(9), kind: 'file', direction: 'in', deviceId: dev.id, deviceName: dev.name,
-          name: path.basename(finalPath), size: t.bytes, path: finalPath, time: Date.now(), status: 'done',
+        let finalPath = target;
+        if (fs.existsSync(finalPath)) finalPath = uniquePath(dir, path.basename(target));
+        fs.rename(part, finalPath, (renameErr) => {
+          this.endTransfer(t.id);
+          if (renameErr) {
+            fs.unlink(part, () => {});
+            reject(fail('rename', 'không lưu được file'));
+            return;
+          }
+          const entry = this.store.addHistory({
+            id: randomToken(9), kind: 'file', direction: 'in', deviceId: dev.id, deviceName: dev.name,
+            name: path.basename(finalPath), size: t.bytes, path: finalPath, time: Date.now(), status: 'done',
+          });
+          this.emit('history');
+          this.emit('notify', { kind: 'received', entry });
+          resolve(entry);
         });
-        this.emit('history');
-        this.emit('notify', { kind: 'received', entry });
-        return sendJson(res, 200, { ok: true, name: entry.name });
       });
     });
-    return undefined;
   }
 
   handleDownload(req, res, u) {

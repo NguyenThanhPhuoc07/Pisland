@@ -423,6 +423,8 @@ function registerIpc() {
     return { sent: 0 };
   });
   ipcMain.handle('pair:respond', (_e, id, allow) => server.respondPair(String(id), !!allow));
+  ipcMain.handle('peers:search', () => server.peers.finder.ask());
+  ipcMain.handle('peers:pair', (_e, to, code) => server.peers.pair(String(to || ''), code));
   ipcMain.handle('file:open', async (_e, p) => {
     if (!knownPath(p)) return false;
     const err = await shell.openPath(p);
@@ -528,8 +530,10 @@ function registerIpc() {
   ipcMain.handle('history:remove', (_e, id) => { store.removeHistory(String(id)); pushHistory(); });
   ipcMain.handle('history:clear', () => { store.clearHistory(); pushHistory(); });
   ipcMain.handle('settings:set', (_e, key, value) => {
-    if (key === 'pcName') store.setSetting('pcName', String(value || '').trim().slice(0, 40) || os.hostname());
-    else if (key === 'preferredIp') store.setSetting('preferredIp', String(value || ''));
+    if (key === 'pcName') {
+      store.setSetting('pcName', String(value || '').trim().slice(0, 40) || os.hostname());
+      server.renamed();
+    } else if (key === 'preferredIp') store.setSetting('preferredIp', String(value || ''));
     else if (key === 'openAtLogin') {
       store.setSetting('openAtLogin', !!value);
       applyLoginItem();
@@ -647,6 +651,7 @@ async function init() {
     store,
     webDir: path.join(ROOT, 'web'),
     sharedDir: path.join(ROOT, 'shared'),
+    peers: { port: 8765, crypt: safeStorage },
   });
   try {
     await server.start(store.s.port);

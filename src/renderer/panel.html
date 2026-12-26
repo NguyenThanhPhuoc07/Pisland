@@ -32,7 +32,7 @@
           <button class="btn icon" id="clearBtn" title="Xoá lịch sử"></button>
         </div>
         <form class="composer" id="composer">
-          <input id="textInput" autocomplete="off" placeholder="Gõ văn bản, dán link hoặc dán ảnh (Ctrl+V) để gửi sang điện thoại…">
+          <input id="textInput" autocomplete="off" placeholder="Gõ văn bản, dán link hoặc dán ảnh (Ctrl+V) để gửi sang thiết bị khác…">
           <button class="btn" type="submit" id="textBtn"></button>
         </form>
         <div id="live"></div>
@@ -41,7 +41,42 @@
       </section>
 
       <section id="tab-connect" class="tab">
-        <div class="connect">
+        <div class="seg kind" id="connectKind">
+          <button data-kind="phone" class="on">Điện thoại</button>
+          <button data-kind="pc">Máy tính</button>
+        </div>
+        <div id="connectPc" class="pcs" hidden>
+          <h1>Kết nối máy tính khác</h1>
+          <p>Mở Pisland trên cả hai máy, dùng chung một mạng, rồi ghép nối từ một trong hai máy. File gửi qua được lưu thẳng vào máy kia.</p>
+          <h2>Máy tính trong mạng</h2>
+          <div id="pcList" class="list"></div>
+          <form id="pcForm" class="pcform" autocomplete="off" hidden>
+            <b id="pcFormTitle"></b>
+            <div class="trform">
+              <input id="pcAddress" placeholder="Địa chỉ, ví dụ 192.168.1.5:8765" aria-label="Địa chỉ máy kia" spellcheck="false">
+              <input id="pcCode" inputmode="numeric" maxlength="7" placeholder="000 000" aria-label="Mã 6 số trên máy kia" aria-describedby="pcErr">
+              <button class="btn primary" type="submit" id="pcGo">Ghép nối</button>
+              <button class="btn" type="button" id="pcCancel">Huỷ</button>
+            </div>
+            <small id="pcHint">Mã 6 số nằm trên đảo của máy kia, tab Gửi file.</small>
+            <small id="pcErr" class="bad" role="alert" hidden></small>
+          </form>
+          <button class="btn" id="pcManual">Nhập địa chỉ</button>
+          <h2>Mã của máy này</h2>
+          <div class="item"><div class="av" id="pcSelfIcon"></div>
+            <div class="meta"><b id="pcSelfName"></b><small id="pcSelfUrl"></small></div>
+            <div class="pccode"><b id="pcSelfCode"></b><small id="pcSelfLeft"></small></div></div>
+          <details class="help">
+            <summary>Không thấy máy kia?</summary>
+            <ul>
+              <li>Pisland trên máy kia cần là bản 2.2.0 trở lên. Máy có bản cũ hơn thì bấm Nhập địa chỉ.</li>
+              <li>Kiểm tra hai máy cùng mạng (dây hoặc Wi-Fi, không phải Wi-Fi khách) và VPN đang tắt.</li>
+              <li>Cho phép Pisland trong Tường lửa Windows khi được hỏi, trên cả hai máy.</li>
+              <li>Một số router bật “AP isolation” chặn các máy nói chuyện với nhau, hãy tắt nó.</li>
+            </ul>
+          </details>
+        </div>
+        <div class="connect" id="connectPhone">
           <div class="qr-card"><img id="bigQr" alt="Mã QR kết nối"></div>
           <div class="connect-info">
             <h1>Kết nối điện thoại</h1>
@@ -81,7 +116,7 @@
 
       <section id="tab-settings" class="tab">
         <div class="settings">
-          <label class="set"><div><b>Tên máy tính</b><small>Hiện trên điện thoại khi kết nối</small></div><input id="pcName" maxlength="40"></label>
+          <label class="set"><div><b>Tên máy tính</b><small>Hiện trên các thiết bị đã kết nối</small></div><input id="pcName" maxlength="40"></label>
           <div class="set"><div><b>Thư mục lưu file nhận được</b><small id="saveDir"></small></div><div class="row-btns"><button class="btn" id="openDirBtn">Mở</button><button class="btn" id="chooseDirBtn">Đổi…</button></div></div>
           <label class="set"><div><b>Hiện đảo trên màn hình</b><small>Viên thuốc ở mép trên màn hình</small></div><input type="checkbox" id="islandToggle" class="switch"></label>
           <label class="set"><div><b>Thu nhỏ đảo</b><small>Chỉ còn một vạch mỏng ở mép trên; rê chuột vào rồi bấm để mở lại. Chuột phải vào đảo cũng có tuỳ chọn này</small></div><input type="checkbox" id="miniToggle" class="switch"></label>
@@ -95,12 +130,12 @@
             <div class="trform" id="trAdd"><select id="trLang" aria-label="Gói ngôn ngữ"></select><button class="btn primary" id="trGet">Tải gói</button></div>
             <small id="trNote" hidden></small></div>
           <label class="set"><div><b>Khởi động cùng Windows</b><small id="loginNote">Chạy ẩn dưới khay hệ thống khi mở máy</small></div><input type="checkbox" id="loginToggle" class="switch"></label>
-          <div class="set"><div><b>Thoát Pisland</b><small>Tắt hẳn ứng dụng; điện thoại sẽ mất kết nối</small></div><button class="btn danger" id="quitBtn">Thoát</button></div>
+          <div class="set"><div><b>Thoát Pisland</b><small>Tắt hẳn ứng dụng; các thiết bị sẽ mất kết nối</small></div><button class="btn danger" id="quitBtn">Thoát</button></div>
         </div>
       </section>
     </main>
   </div>
-  <div id="dropOverlay" class="drop-overlay" hidden><div><div id="dropIcon"></div><b>Thả để gửi sang điện thoại</b><span id="dropTarget"></span></div></div>
+  <div id="dropOverlay" class="drop-overlay" hidden><div><div id="dropIcon"></div><b>Thả để gửi</b><span id="dropTarget"></span></div></div>
   <script src="../shared/icons.js"></script>
   <script src="panel.js"></script>
 </body>

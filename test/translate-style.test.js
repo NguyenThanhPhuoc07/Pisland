@@ -91,3 +91,25 @@ test('keeps the layout and sends only unknown text to the engine', async () => {
   await go('  \n🙂');
   assert.deepEqual(sent, []);
 });
+
+test('translates capital letters like small ones', async () => {
+  const asked = [];
+  const know = { 'This is very important.': 'Điều này rất quan trọng.', 'The NASA report.': 'Báo cáo của NASA.', 'Learn SQL in 30 days.': 'Học SQL trong 30 ngày.', 'Please read. Do it now.': 'Hãy đọc. Làm ngay.', 'Several.': 'Khác Biệt.', 'Vietnam.': 'Việt Nam.', 'Broken.': 'Hỏng S\uFFFD.', 'Tôi yêu việt nam.': 'I love Vietnam.' };
+  const engine = async (texts) => { asked.push(...texts); return texts.map((t) => know[t] || t); };
+  const go = (t, from = 'en', to = 'vi') => translateStyled(t, from, to, engine);
+  assert.equal(await go('DISTINCT'), 'KHÁC BIỆT, RIÊNG BIỆT');
+  assert.equal(await go('SELECT DISTINCT'), 'CHỌN CÁC GIÁ TRỊ KHÁC NHAU');
+  assert.equal(await go('HELLO!'), 'XIN CHÀO!');
+  for (const name of ['NASA', 'IT', 'SQL', 'MP3']) assert.equal(await go(name), name);
+  assert.equal(await go('THIS IS VERY IMPORTANT'), 'ĐIỀU NÀY RẤT QUAN TRỌNG');
+  assert.equal(await go('THE NASA REPORT'), 'BÁO CÁO CỦA NASA');
+  assert.equal(await go('LEARN SQL IN 30 DAYS'), 'HỌC SQL TRONG 30 NGÀY');
+  assert.equal(await go('PLEASE READ. DO IT NOW.'), 'HÃY ĐỌC. LÀM NGAY.');
+  assert.equal(await go('TÔI YÊU VIỆT NAM', 'vi', 'en'), 'I LOVE VIETNAM');
+  assert.equal(await go('several'), 'khác biệt'); // no capital inside one word
+  assert.equal(await go('vietnam'), 'Việt Nam');
+  assert.equal(await go('Broken'), 'Hỏng S'); // never half a letter
+  asked.length = 0;
+  await go('Use SELECT DISTINCT here. I am A.');
+  assert.deepEqual(asked, ['Use SELECT DISTINCT here. I am A.']); // capitals among small letters stay
+});

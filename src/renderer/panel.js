@@ -28,6 +28,8 @@
   $('textBtn').innerHTML = `${icon('send', 15)}Gửi`;
   $('rotateBtn').innerHTML = `${icon('refresh', 15)}Tạo mã mới`;
   $('dropIcon').innerHTML = icon('up', 34);
+  $('pcSelfIcon').innerHTML = icon('pc', 18);
+  $('pcManual').innerHTML = `${icon('link', 15)}Nhập địa chỉ`;
 
   function flash(msg) {
     const el = document.createElement('div');
@@ -46,6 +48,7 @@
     document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === `tab-${name}`));
     if (name === 'settings') loadAi();
+    if (name === 'connect') showConnect();
     if (toAi) requestAnimationFrame(() => $('aiSet').scrollIntoView({ block: 'start' }));
   }
   document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
@@ -79,7 +82,7 @@
 
   async function sendPaths(paths) {
     if (!paths.length) return;
-    if (!online().length) { flash('Chưa có điện thoại nào kết nối — mở tab Kết nối để quét mã QR'); return; }
+    if (!online().length) { flash('Chưa có thiết bị nào kết nối, hãy mở tab Kết nối để thêm'); return; }
     await sf.invoke('send:files', paths, selectedTargets());
   }
 
@@ -113,6 +116,8 @@
     return `${icon(kindIcon(kind), 38)}${ext ? `<div class="ext">${esc(ext)}</div>` : ''}`;
   }
 
+  const isPc = (id) => !!state && state.devices.some((d) => d.id === id && d.kind === 'pc');
+
   function cardHtml(h) {
     const isText = h.kind === 'text';
     const missing = !isText && !h.exists;
@@ -120,7 +125,8 @@
     const meta = [isText ? '' : fmtBytes(h.size), h.deviceName, timeAgo(h.time)].filter(Boolean).join(' · ');
     let tag = '';
     if (missing) tag = '<span class="tag gone">File đã bị xoá/di chuyển</span>';
-    else if (h.direction === 'out' && h.status === 'waiting') tag = '<span class="tag">Chờ điện thoại tải về</span>';
+    else if (h.direction === 'out' && h.status === 'waiting') tag = `<span class="tag">${isPc(h.deviceId) ? 'Đang chờ gửi' : 'Chờ điện thoại tải về'}</span>`;
+    else if (h.status === 'error') tag = '<span class="tag gone">Chưa gửi được</span>';
     const acts = isText
       ? `<button data-act="copy" title="Sao chép">${icon('copy', 15)}</button>${URL_RE.test(h.text.trim()) ? `<button data-act="url" title="Mở link">${icon('open', 15)}</button>` : ''}`
       : (missing ? '' : `<button data-act="open" title="Mở">${icon('open', 15)}</button><button data-act="show" title="Mở thư mục">${icon('folder', 15)}</button>`);
@@ -145,7 +151,7 @@
     if (!list.length) {
       empty.innerHTML = history.length
         ? `<div class="big">${icon('history', 28)}</div><b>Không có mục nào</b>Thử bộ lọc khác.`
-        : `<div class="big">${icon('up', 28)}</div><b>Chưa có gì ở đây</b>Kéo file vào cửa sổ này hoặc vào “đảo” ở mép trên màn hình để gửi sang điện thoại.`;
+        : `<div class="big">${icon('up', 28)}</div><b>Chưa có gì ở đây</b>Kéo file vào cửa sổ này hoặc vào “đảo” ở mép trên màn hình để gửi sang điện thoại hay máy tính khác.`;
     }
   }
 
@@ -222,10 +228,10 @@
 
     $('deviceList').innerHTML = state.devices.length
       ? state.devices.slice().sort((a, b) => b.online - a.online || b.lastSeen - a.lastSeen).map((d) => `<div class="item">
-          <div class="av">${icon('phone', 18)}<i class="${d.online ? 'on' : ''}"></i></div>
+          <div class="av">${icon(d.kind === 'pc' ? 'pc' : 'phone', 18)}<i class="${d.online ? 'on' : ''}"></i></div>
           <div class="meta"><b>${esc(d.name)}</b><small>${d.online ? 'Đang kết nối' : `Lần cuối ${timeAgo(d.lastSeen)}`}</small></div>
           <button class="btn danger" data-remove="${esc(d.id)}">Gỡ ghép nối</button></div>`).join('')
-      : '<div class="muted-note">Chưa có thiết bị nào. Quét mã QR ở tab Kết nối để thêm.</div>';
+      : '<div class="muted-note">Chưa có thiết bị nào. Mở tab Kết nối để thêm điện thoại hoặc máy tính.</div>';
 
     const s = state.settings;
     if (document.activeElement !== $('pcName')) $('pcName').value = s.pcName;
@@ -240,6 +246,7 @@
       ? 'Chạy ẩn dưới khay hệ thống khi mở máy'
       : 'Chỉ dùng được ở bản đã đóng gói (.exe)';
 
+    renderPcs();
     renderTranslate();
     renderTargets();
   }
@@ -416,11 +423,96 @@
     const left = Math.max(0, (state.otp.expiresAt - Date.now()) / 1000);
     const s = Math.round(left);
     $('otpLeft').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    $('pcSelfCode').textContent = $('otpCode').textContent;
+    $('pcSelfLeft').textContent = `đổi sau ${$('otpLeft').textContent}`;
     const len = 2 * Math.PI * 15.5;
     $('otpArc').style.strokeDasharray = `${len}`;
     $('otpArc').style.strokeDashoffset = `${len * (1 - Math.min(1, left / 120))}`;
   }
   setInterval(() => { if (tab === 'connect') patchOtp(); }, 1000);
+
+  // ---------- another PC ----------
+  let connectKind = 'phone';
+  let pcTo = null; // the PC being paired: one from the list, or { id: '' } for a typed address
+  let pcBusy = false;
+
+  function searchPcs() {
+    if (tab === 'connect' && connectKind === 'pc' && !document.hidden) sf.invoke('peers:search');
+  }
+  setInterval(searchPcs, 3000);
+
+  function showConnect() {
+    $('connectKind').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.kind === connectKind));
+    $('connectPhone').hidden = connectKind !== 'phone';
+    $('connectPc').hidden = connectKind !== 'pc';
+    searchPcs();
+  }
+  $('connectKind').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-kind]');
+    if (b) { connectKind = b.dataset.kind; showConnect(); }
+  });
+
+  // The list changes while a code is typed, so the form is not part of it.
+  function renderPcs() {
+    const row = (d, small, right) => `<div class="item"><div class="av">${icon('pc', 18)}${right ? '' : '<i class="on"></i>'}</div>
+      <div class="meta"><b>${esc(d.name)}</b><small>${esc(small)}</small></div>${right}</div>`;
+    const rows = [
+      ...state.devices.filter((d) => d.kind === 'pc' && d.online).map((d) => row(d, 'Đang kết nối', '')),
+      ...state.nearby.map((d) => row(d, `${d.host}:${d.port}`, `<button class="btn primary" data-pc="${esc(d.id)}">Kết nối</button>`)),
+    ];
+    const html = rows.join('') || '<div class="muted-note">Đang tìm… Máy kia sẽ hiện ở đây khi mở Pisland.</div>';
+    if ($('pcList').innerHTML !== html) $('pcList').innerHTML = html;
+    $('pcSelfName').textContent = state.pcName;
+    $('pcSelfUrl').textContent = `${state.ip}:${state.port}`;
+  }
+
+  function openPcForm(to) {
+    pcTo = to;
+    $('pcForm').hidden = !to;
+    $('pcManual').hidden = !!to;
+    $('pcErr').hidden = true;
+    $('pcCode').value = '';
+    if (!to) return;
+    $('pcFormTitle').textContent = to.id ? `Kết nối với ${to.name}` : 'Kết nối bằng địa chỉ';
+    $('pcHint').textContent = to.id
+      ? `Nhập mã 6 số đang hiện trên ${to.name}: ở đảo, tab Gửi file, hoặc trong Kết nối → Máy tính.`
+      : 'Địa chỉ và mã 6 số nằm trên đảo của máy kia, tab Gửi file.';
+    $('pcAddress').hidden = !!to.id;
+    $(to.id ? 'pcCode' : 'pcAddress').focus();
+  }
+  $('pcList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pc]');
+    const to = b && !pcBusy && state.nearby.find((d) => d.id === b.dataset.pc);
+    if (to) openPcForm(to);
+  });
+  $('pcManual').addEventListener('click', () => openPcForm({ id: '' }));
+  $('pcCancel').addEventListener('click', () => { if (!pcBusy) openPcForm(null); });
+
+  async function pairPc() {
+    if (pcBusy || !pcTo) return;
+    pcBusy = true;
+    $('pcErr').hidden = true;
+    $('pcGo').disabled = true;
+    $('pcGo').textContent = 'Đang ghép nối…';
+    const r = await sf.invoke('peers:pair', pcTo.id || $('pcAddress').value || ' ', $('pcCode').value)
+      .catch(() => ({ ok: false, error: 'Không ghép nối được, hãy thử lại.' }));
+    pcBusy = false;
+    $('pcGo').disabled = false;
+    $('pcGo').textContent = 'Ghép nối';
+    if (r.ok) { openPcForm(null); $('pcAddress').value = ''; return; }
+    $('pcErr').textContent = r.error;
+    $('pcErr').hidden = false;
+    const field = $(r.field === 'address' && !pcTo.id ? 'pcAddress' : 'pcCode');
+    field.focus();
+    field.select();
+  }
+  $('pcForm').addEventListener('submit', (e) => { e.preventDefault(); pairPc(); });
+  $('pcCode').addEventListener('input', (e) => {
+    const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+    e.target.value = digits.length > 3 ? `${digits.slice(0, 3)} ${digits.slice(3)}` : digits;
+    $('pcErr').hidden = true;
+    if (digits.length === 6 && (pcTo.id || $('pcAddress').value.trim())) pairPc();
+  });
 
   $('pendingList').addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -432,7 +524,7 @@
     const b = e.target.closest('[data-remove]');
     if (!b) return;
     const d = state.devices.find((x) => x.id === b.dataset.remove);
-    if (d && window.confirm(`Gỡ ghép nối "${d.name}"? Điện thoại này sẽ phải quét lại mã QR để kết nối.`)) {
+    if (d && window.confirm(`Gỡ ghép nối "${d.name}"? Muốn gửi tiếp thì phải ghép nối lại.`)) {
       sf.invoke('device:remove', d.id);
     }
   });
@@ -472,7 +564,7 @@
       const sel = $('target');
       $('dropTarget').textContent = on.length
         ? `Tới: ${sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : ''}`
-        : 'Chưa có điện thoại nào kết nối';
+        : 'Chưa có thiết bị nào kết nối';
       ov.hidden = false;
     }
     clearTimeout(dragTimer);
@@ -496,7 +588,7 @@
     const hasImage = [...cd.items].some((it) => it.kind === 'file' && it.type.startsWith('image/'));
     if (!files.length && !hasImage) return;
     e.preventDefault();
-    if (!online().length) { flash('Chưa có điện thoại nào kết nối — mở tab Kết nối để quét mã QR'); return; }
+    if (!online().length) { flash('Chưa có thiết bị nào kết nối, hãy mở tab Kết nối để thêm'); return; }
     const paths = files.map((f) => { try { return sf.pathForFile(f); } catch { return ''; } }).filter(Boolean);
     if (paths.length) { sendPaths(paths); return; }
     sf.invoke('send:clipboard', selectedTargets()).then((r) => { if (r && r.sent) flash('Đang gửi ảnh từ clipboard'); });
@@ -509,6 +601,7 @@
   sf.on('notify', (n) => {
     if (n.kind === 'error') flash(n.message);
     if (n.kind === 'paired') flash(`${n.name} đã kết nối bằng mã 6 số`);
+    if (n.kind === 'unpaired') flash(`${n.name} đã ngắt ghép nối`);
   });
 
   showTab(tab);

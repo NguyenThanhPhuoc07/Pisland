@@ -23,6 +23,24 @@ const CHUNK = 240; // long paragraphs go in pieces of whole sentences, so typing
 const UNSPACED = ['ja', 'zh', 'zh-hant', 'th'];
 const SPACED = /^[\p{sc=Latin}\p{sc=Cyrillic}]/u;
 
+// Capital letters throughout ("SELECT DISTINCT") read as noise to the engine: it copies them, makes words
+// up or stops halfway. Such text is translated in small letters and the answer is put in capitals again.
+const ACRONYMS = new Set('AI API APEC ASCII ASEAN ATM CEO CIA CPU DIY DNA ERD EU FAQ FBI FIFA GPA GPU GUI IDE IELTS IMF IO IOS IOT IP ISO LAN NASA NATO OK OOP OPEC OS RAM ROM SAAS SEO TOEFL TOEIC UEFA UFO UI UK UN UNESCO UNICEF URL USA USB USD UUID UX VAT VIP WAN WTO'.split(' '));
+const ACRONYM_ALONE = /^(?:US|IT|PE)$/; // inside a sentence these are words: "DO IT NOW"
+const isAcronym = (s) => ACRONYMS.has(s) || ACRONYM_ALONE.test(s);
+
+function inSmall(text, from) {
+  if (/\p{Ll}/u.test(text) || !/\p{Lu}.*\p{Lu}/u.test(text)) return '';
+  const alone = !/\s/.test(text);
+  const small = text.replace(/[\p{L}\p{M}\p{N}]+/gu, (w) => {
+    const bare = w.normalize('NFD').replace(/\p{M}/gu, '');
+    const keep = ACRONYMS.has(w) || /\d/.test(w) || /^[IVX]{2,}$/.test(w) || (alone && ACRONYM_ALONE.test(w))
+      || (/^[A-ZĐ]{2,}$/.test(bare) && !/[AEIOUY]/.test(bare)); // no vowel: "SQL", "TPHCM"
+    return keep ? w : w.toLocaleLowerCase(from);
+  });
+  return /\p{Ll}/u.test(small) ? small : '';
+}
+
 /** Tidies one line for the engine. Returns { text, added } where `added` is the punctuation put on. */
 function tidy(line, from) {
   let t = line.replace(/[’‘]/g, "'").replace(/\s+/g, ' ');
@@ -48,6 +66,8 @@ function neutralYou(source, out) {
   return out.replace(/(?<!\p{L})(anh|cô|cậu|ông|ngài)(?!\p{L})(?!\s+(ấy|ta|trai|gái|chị|giáo|dâu|bé|bà|họ|chủ|hùng|Quốc|ngữ|văn))/giu, (w) => (w[0] === w[0].toUpperCase() ? 'Bạn' : 'bạn'));
 }
 
+const PLACES = /^(?:Việt Nam|Hàn Quốc|Triều Tiên|Nhật Bản|Trung Quốc|Hoa Kỳ|Thái Lan|Đài Loan|Hồng Kông|Ấn Độ|Hà Nội|Hà Lan|Thuỵ Sĩ|Thụy Sĩ|Thuỵ Điển|Thụy Điển|Tây Ban Nha|Bồ Đào Nha|Ba Lan|Châu (?:Á|Âu|Phi|Mỹ))$/i;
+
 function finish(source, sent, added, out, from, to) {
   let t = out.trim();
   if (added) t = t.replace(/[.?!。？！]$/, '');
@@ -60,6 +80,8 @@ function finish(source, sent, added, out, from, to) {
     // "make" is not an order: "làm đi"
     if (to === 'vi' && from === 'en') t = t.replace(/(?<!(?:^|\s)(?:rời|mất|ra|bỏ|giảm|quên|chết|trở))\s+(?:đi|ơi|rồi)$/i, '');
     if (!/^I\b/.test(t)) t = t[0] ? t[0].toLowerCase() + t.slice(1) : t;
+    // "khác Biệt": one word, so no capitals inside it, unless it is a country
+    if (to === 'vi') t = PLACES.test(t) ? t[0].toUpperCase() + t.slice(1) : t.replace(/(?<=\s)\p{Lu}(?=\p{Ll})/gu, (c) => c.toLowerCase());
   }
   // "to run" is the verb, not a purpose: "Để chạy"
   if (to === 'vi' && from === 'en' && /^to\s+\p{Ll}+$/iu.test(source)) t = t.replace(/^để\s+/i, '');
@@ -79,6 +101,8 @@ async function rescue(jobs, engine) {
   left.forEach((j, i) => { j.known = fromCarriers(j.source, out.slice(i * CARRIERS.length, (i + 1) * CARRIERS.length)) || j.known; });
 }
 
+const sentence = (s, caps) => (caps ? s.replace(/\p{L}/u, (c) => c.toUpperCase()) : s);
+
 /**
  * Translates `text` line by line. `engine(texts)` translates a list of cleaned-up strings; known
  * phrases don't reach it. Indents, bullets, numbering and empty lines are kept as they are.
@@ -91,23 +115,27 @@ async function translateStyled(text, from, to, engine) {
     if (!/[\p{L}\p{N}]/u.test(body)) return [line];
     // look for known phrases sentence by sentence; the rest goes to the engine together
     const parts = [];
-    for (const s of body.split(SENTENCE_GAP)) {
-      const known = phrase(s, from, to) || (from === 'en' && to === 'vi' && lookUp(s));
+    for (let s of body.split(SENTENCE_GAP)) {
+      const small = inSmall(s, from);
+      const caps = !!small;
+      s = small || s;
+      const known = phrase(s, from, to) || (from === 'en' && to === 'vi' && (lookUp(s) || (isAcronym(s) && s)));
       const last = parts[parts.length - 1];
-      if (known) parts.push({ known });
-      else if (last && last.source && last.source.length < CHUNK) last.source += gapIn + s;
-      else parts.push({ source: s });
+      if (known) parts.push({ known, caps });
+      else if (last && last.source && last.caps === caps && last.source.length < CHUNK) last.source += gapIn + sentence(s, caps);
+      else parts.push({ source: s, caps });
     }
     parts.forEach((p) => { if (p.source) { Object.assign(p, tidy(p.source, from)); jobs.push(p); } });
     return [lead, parts];
   });
   if (jobs.length) {
     const out = await engine(jobs.map((j) => j.text));
-    jobs.forEach((j, i) => { j.known = finish(j.source, j.text, j.added, out[i], from, to); });
+    // a letter cut in half, where the engine gave up in the middle of a word
+    jobs.forEach((j, i) => { j.known = finish(j.source, j.text, j.added, out[i].replace(/\uFFFD+/g, ''), from, to); });
     if (from === 'en' && to === 'vi') await rescue(jobs, engine);
   }
   const gap = UNSPACED.includes(to) ? '' : ' ';
-  return lines.map(([lead, parts]) => (parts ? lead + parts.map((p) => p.known).join(gap) : lead)).join('\n');
+  return lines.map(([lead, parts]) => (parts ? lead + parts.map((p) => (p.caps ? p.known.toLocaleUpperCase(to) : p.known)).join(gap) : lead)).join('\n');
 }
 
 module.exports = { translateStyled, tidy, neutralYou };

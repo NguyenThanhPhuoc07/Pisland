@@ -1,6 +1,6 @@
 # Pisland
 
-Gửi ảnh, video, file và văn bản giữa máy tính Windows và điện thoại qua Wi-Fi nội bộ. Dữ liệu đi thẳng giữa hai máy, không qua máy chủ bên thứ ba.
+Gửi ảnh, video, file và văn bản giữa máy tính Windows với điện thoại, hoặc giữa hai máy tính, qua mạng nội bộ. Dữ liệu đi thẳng giữa hai máy, không qua máy chủ bên thứ ba.
 
 ## Cách dùng
 1. Chạy Pisland trên máy tính. Một "đảo" màu đen hiện ở mép trên màn hình.
@@ -8,10 +8,17 @@ Gửi ảnh, video, file và văn bản giữa máy tính Windows và điện th
 3. Bấm **Cho phép** trên máy tính. Điện thoại được ghi nhớ, lần sau tự kết nối lại.
 4. **Gửi từ máy tính:** kéo file vào đảo (hoặc vào cửa sổ chính). Điện thoại sẽ thấy file với nút "Tải về".
 5. **Gửi từ điện thoại:** bấm "Ảnh & video" hoặc "File bất kỳ". File được lưu vào `Downloads\Pisland` (có thể đổi trong Cài đặt).
-6. **Lấy file từ Lịch sử:** kéo một file trong **Lịch sử** thả ra Desktop, Explorer, trình duyệt hay ứng dụng chat. File gốc vẫn giữ nguyên. Thả vào đảo thì file được gửi lại sang điện thoại.
+6. **Lấy file từ Lịch sử:** kéo một file trong **Lịch sử** thả ra Desktop, Explorer, trình duyệt hay ứng dụng chat. File gốc vẫn giữ nguyên. Thả vào đảo thì file được gửi lại sang thiết bị đang kết nối.
+
+### Nối hai máy tính
+1. Mở Pisland trên cả hai máy, dùng chung một mạng.
+2. Ở một trong hai máy, mở cửa sổ Pisland, vào **Kết nối → Máy tính** và bấm **Kết nối** cạnh tên máy kia. Không thấy máy kia thì bấm **Nhập địa chỉ**.
+3. Nhập mã 6 số đang hiện trên đảo của máy kia (tab Gửi file).
+
+Từ đó gửi được cả hai chiều: file tự lưu vào thư mục nhận của máy kia, không phải bấm tải. Hai máy nhớ nhau, tự nối lại sau khi khởi động hoặc khi địa chỉ mạng thay đổi. File gửi lúc mất kết nối được chuyển khi nối lại (trong 3 ngày). Khi có nhiều thiết bị, thả file vào đúng ô của thiết bị trên đảo. Chọn **Allow** khi Tường lửa Windows hỏi, trên cả hai máy.
 
 ## Dịch văn bản
-Tab **Dịch** trên đảo dịch qua lại giữa 20 ngôn ngữ, miễn phí và chạy ngay trên máy: văn bản không được gửi đi đâu. Mỗi ngôn ngữ cần một gói (30-75 MB), chỉ tải một lần từ kho của Mozilla khi bạn bấm tải, và có thể xoá trong **Cài đặt → Dịch văn bản**. Dịch giữa hai ngôn ngữ không phải tiếng Anh (ví dụ Việt → Nhật) sẽ đi qua tiếng Anh nên kém chính xác hơn một chút. Bản dịch hiện ngay trong lúc gõ; các câu quen thuộc nằm trong `src/main/translate-phrases.js`, nghĩa của khoảng 2.000 từ đơn tiếng Anh nằm trong `src/main/translate-words.js`, có thể bổ sung tuỳ ý.
+Tab **Dịch** trên đảo dịch qua lại giữa 20 ngôn ngữ, miễn phí và chạy ngay trên máy: văn bản không được gửi đi đâu. Mỗi ngôn ngữ cần một gói (30-75 MB), chỉ tải một lần từ kho của Mozilla khi bạn bấm tải, và có thể xoá trong **Cài đặt → Dịch văn bản**. Dịch giữa hai ngôn ngữ không phải tiếng Anh (ví dụ Việt → Nhật) sẽ đi qua tiếng Anh nên kém chính xác hơn một chút. Bản dịch hiện ngay trong lúc gõ; chữ IN HOA được dịch như chữ thường rồi viết hoa lại; các câu quen thuộc nằm trong `src/main/translate-phrases.js`, nghĩa của khoảng 2.000 từ đơn tiếng Anh nằm trong `src/main/translate-words.js`, có thể bổ sung tuỳ ý.
 
 - **Phiên âm:** hiện dưới văn bản ngắn (tới 60 ký tự): IPA giọng Mỹ cho tiếng Anh, pinyin cho tiếng Trung, chữ Latinh cho tiếng Nhật, Hàn, Nga, Ukraina. Với đoạn dài, bôi đen một từ để xem riêng từ đó. Từ không có trong từ điển được đoán theo quy tắc nên có thể sai.
 - **Phát âm:** nút loa đọc bằng giọng có sẵn của Windows, không cần Internet. Ngôn ngữ chưa có giọng thì thêm trong **Cài đặt Windows → Thời gian & ngôn ngữ → Giọng nói**, rồi mở lại Pisland.
@@ -42,7 +49,7 @@ Bản cài đặt cũng gỡ được trong **Cài đặt Windows → Ứng dụ
 ```powershell
 npm install
 npm start        # chạy app
-npm test         # test máy chủ (ghép nối, upload, download, Range, bảo mật)
+npm test         # test máy chủ (ghép nối, upload, download, Range, hai máy tính, bảo mật), dịch, AI
 npm run dist     # đóng gói .exe (cài đặt, portable, gỡ cài đặt) vào thư mục release/
 ```
 
@@ -53,6 +60,7 @@ npm run dist     # đóng gói .exe (cài đặt, portable, gỡ cài đặt) v�
 
 ## Cấu trúc
 - `src/main/server.js`: máy chủ HTTP + WebSocket (ghép nối, nhận/gửi file dạng luồng, hỗ trợ Range để xem video).
+- `src/main/peers.js`: nối với máy tính khác chạy Pisland (tìm trong mạng, ghép nối, gửi và nhận).
 - `src/main/main.js`: Electron gồm đảo, cửa sổ chính, khay hệ thống và IPC.
 - `src/main/translate*.js`: dịch offline (gói ngôn ngữ, nhận diện ngôn ngữ, bộ dịch chạy trong luồng riêng).
 - `src/main/ai.js`: hỏi đáp với AI trên máy qua Ollama. `src/main/ai-cloud.js`: ChatGPT, Gemini, OpenAI, Claude. `src/main/chatgpt-login.js`: đăng nhập bằng gói ChatGPT.
@@ -64,6 +72,8 @@ npm run dist     # đóng gói .exe (cài đặt, portable, gỡ cài đặt) v�
 ## Bảo mật
 - Mã QR chứa một mã ngẫu nhiên chỉ dùng được một lần. Mỗi thiết bị mới phải được bấm cho phép trên máy tính.
 - Thiết bị đã ghép nối dùng khoá riêng; máy tính chỉ lưu bản băm SHA-256 của khoá.
+- Hai máy tính ghép nối bằng mã 6 số dùng một lần. Khoá của máy kia được Windows mã hoá (DPAPI), và chỉ được gửi đi sau khi máy kia chứng minh nó biết khoá đó.
+- Các máy chạy Pisland trong cùng mạng thấy tên và địa chỉ của nhau (gói tin UDP, cổng 8765), nhưng không gửi được gì khi chưa ghép nối.
 - API key và phiên đăng nhập của dịch vụ AI được Windows mã hoá (DPAPI) cho riêng tài khoản của bạn, và không bao giờ được đưa ra giao diện hay điện thoại.
 - Gói ngôn ngữ tải về được kiểm tra mã MD5 ghi sẵn trong app trước khi dùng.
 - Tên file nhận được được làm sạch để không ghi ra ngoài thư mục lưu.

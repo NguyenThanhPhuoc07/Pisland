@@ -192,14 +192,14 @@
   function filesPage(on) {
     const chips = on.length
       ? `<div class="chips">${on.map((d) => `<div class="chip ${d.online ? 'on' : ''}"><i></i><span>${esc(d.name)}</span></div>`).join('')}</div>`
-      : '<div class="sub">Mở camera điện thoại và quét mã này</div>';
+      : '<div class="sub">Cho điện thoại hoặc máy tính khác</div>';
     return `<div class="page" data-page="0">
       ${miniTransferHtml()}
       <div class="row" style="align-items:stretch">
         <div class="qr">${state.qr ? `<img src="${state.qr}" alt="QR">` : ''}</div>
         <div class="grow" style="display:flex;flex-direction:column;gap:8px;justify-content:space-between">
           <div><div class="title">Quét QR hoặc nhập mã</div><div class="url">${esc((state.url || '').replace(/\?t=.*/, ''))}</div>
-            <div class="otp-line" title="Mở địa chỉ trên bằng trình duyệt điện thoại rồi nhập mã này">Mã <b id="otpCode">${otpText()}</b><span id="otpLeft">${otpLeft()}</span></div></div>
+            <div class="otp-line" title="Điện thoại: mở địa chỉ trên bằng trình duyệt rồi nhập mã này. Máy tính khác: mở Pisland, tab Kết nối, Máy tính, rồi nhập mã này">Mã <b id="otpCode">${otpText()}</b><span id="otpLeft">${otpLeft()}</span></div></div>
           ${chips}
           <div class="actions">
             <button class="btn primary" data-act="pick">${icon('plus', 14)}Gửi file</button>
@@ -1197,7 +1197,7 @@
           h: 150,
           r: 30,
           html: `<div class="drop"><div class="row"><div class="qr" style="width:96px;height:96px">${state.qr ? `<img src="${state.qr}" alt="QR">` : ''}</div>
-            <div class="grow"><div class="title">Chưa có điện thoại nào kết nối</div><div class="sub" style="white-space:normal">Quét mã QR bằng điện thoại để kết nối, rồi kéo file vào lại.</div></div></div></div>`,
+            <div class="grow"><div class="title">Chưa có thiết bị nào kết nối</div><div class="sub" style="white-space:normal">Quét mã QR bằng điện thoại, hoặc nối máy tính khác trong cửa sổ Pisland, rồi kéo file vào lại.</div></div></div></div>`,
         };
       }
       const targets = on.length > 1 ? [...on.slice(0, 3), { id: 'all', name: 'Tất cả' }] : on;
@@ -1207,7 +1207,7 @@
         h: 140,
         r: 30,
         html: `<div class="drop"><div class="title">Thả để gửi${on.length === 1 ? ` tới ${esc(on[0].name)}` : ''}</div>
-          <div class="targets">${targets.map((t) => `<div class="target${on.length === 1 ? ' hot' : ''}" data-target="${esc(t.id)}">${icon(t.id === 'all' ? 'send' : 'phone', 20)}<span>${esc(t.name)}</span></div>`).join('')}</div></div>`,
+          <div class="targets">${targets.map((t) => `<div class="target${on.length === 1 ? ' hot' : ''}" data-target="${esc(t.id)}">${icon(t.id === 'all' ? 'send' : t.kind === 'pc' ? 'pc' : 'phone', 20)}<span>${esc(t.name)}</span></div>`).join('')}</div></div>`,
       };
     },
 
@@ -1314,15 +1314,16 @@
         offered: () => {
           const dev = t.devices.join(', ');
           const sub = t.offline.length === t.devices.length
-            ? 'Điện thoại đang offline — file sẽ hiện khi kết nối lại'
-            : `Mở trang Pisland trên ${dev} để tải về`;
+            ? 'Thiết bị đang offline, file sẽ được gửi khi kết nối lại'
+            : t.phones.length ? `Mở trang Pisland trên ${t.phones.join(', ')} để tải về` : 'File được lưu thẳng vào máy kia';
           return ['blue', 'up', t.count > 1 ? `Đã gửi ${t.count} file tới ${dev}` : `Đã gửi tới ${dev}`, t.count > 1 ? sub : `${t.names[0]} · ${sub}`];
         },
-        delivered: () => ['green', 'check', `${t.entry.deviceName} đã tải xong`, t.entry.name],
+        delivered: () => ['green', 'check', `${t.entry.deviceName} đã nhận xong`, t.entry.name],
         paired: () => ['green', 'check', `${t.name} đã kết nối`, 'Ghép nối bằng mã 6 số'],
         'text-sent': () => ['blue', 'text', 'Đã gửi văn bản', `Tới ${t.devices.join(', ')}`],
         copied: () => ['green', 'check', 'Đã sao chép', 'Văn bản đã nằm trong clipboard'],
-        error: () => ['red', 'x', 'Không gửi được', t.message],
+        unpaired: () => ['amber', 'x', `${t.name} đã ngắt ghép nối`, 'Muốn gửi tiếp thì ghép nối lại'],
+        error: () => ['red', 'x', t.title || 'Không gửi được', t.message],
       }[t.kind];
       const [color, ic, title, sub] = simple ? simple() : ['blue', 'file', t.kind, ''];
       return {

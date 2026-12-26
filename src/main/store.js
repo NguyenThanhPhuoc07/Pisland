@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { randomToken } = require('./util');
 
 /** Small JSON file store with debounced, atomic writes. */
 class JsonStore {
@@ -35,7 +36,8 @@ const HISTORY_LIMIT = 500;
 
 /**
  * App data: settings, trusted devices and transfer history.
- * Devices: { id, name, keyHash, addedAt, lastSeen }
+ * Devices: { id, name, keyHash, addedAt, lastSeen, kind?: 'pc', pcId? }
+ *   A PC that this one paired with has `link` ({ host, port, deviceId, key, seen }) in place of keyHash: see peers.js.
  * History: { id, kind:'file'|'text', direction:'in'|'out', deviceId, deviceName,
  *            name, size, path, text, time, status:'done'|'waiting'|'error' }
  */
@@ -54,6 +56,7 @@ class AppStore {
       // provider '' = Ollama on this PC, model '' = its first one; cloud: { gemini: { model, vision }, … }
       ai: { provider: '', model: '', think: false, cloud: {} },
     });
+    if (!this.s.pcId) this.setSetting('pcId', randomToken(12)); // how other PCs recognise this one
     this.devices = new JsonStore(path.join(dir, 'devices.json'), { list: [] });
     this.history = new JsonStore(path.join(dir, 'history.json'), { list: [] });
   }
